@@ -1,0 +1,32 @@
+const STATUS_VARIANT_MAP = {
+  ACTIVE: "success",
+  APPROVED: "success",
+  CONFIRMED: "primary",
+  PAID: "success",
+  AVAILABLE: "success",
+  OCCUPIED: "primary",
+  RESERVED: "warning",
+  PENDING: "warning",
+  PARTIAL: "info",
+  OVERDUE: "danger",
+  SUSPENDED: "danger",
+  CANCELLED: "secondary",
+  VOIDED: "secondary",
+  ARCHIVED: "secondary",
+  CLOSED: "secondary",
+  CHECKED_OUT: "secondary",
+  DRAFT: "secondary",
+  MAINTENANCE: "danger",
+  REJECTED: "danger",
+};
+
+export default function StatusBadge({ status }) {
+  const key = String(status || "UNKNOWN").toUpperCase();
+  const variant = STATUS_VARIANT_MAP[key] || "secondary";
+  const textClass = variant === "warning" || variant === "info" ? "text-dark" : "";
+  return (
+    <span className={`badge text-bg-${variant} ${textClass} fw-semibold`}>
+      {key.replace(/_/g, " ")}
+    </span>
+  );
+}

@@ -1,0 +1,240 @@
+from datetime import datetime, timedelta, timezone
+import uuid
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.dependencies.auth import AuthenticatedIdentity
+from app.core.config import get_settings
+from app.core.exceptions import ConflictError
+from app.core.security import generate_opaque_token, hash_password, hash_token
+from app.models.auth import User
+from app.models.property import Bed, PGProperty, Room
+from app.models.tenant import BedAllocation, Tenant
+from app.repositories.auth_repository import AuthRepository
+from app.repositories.tenants_repository import TenantRepository
+from app.schemas.tenants import StaySummaryOut, TenantCreate, TenantOut, TenantUpdate
+from app.services.audit_service import AuditService
+from app.services.isolation import require_owner_context, require_tenant_context
+
+
+class TenantService:
+    """Business logic for owner-managed tenant registration, activation linking, and stays."""
+
+    def __init__(self, db: Session, identity: AuthenticatedIdentity) -> None:
+        self.db = db
+        self.identity = identity
+        self.repo = TenantRepository(db)
+        self.auth_repo = AuthRepository(db)
+        self.audit = AuditService(db)
+        self.settings = get_settings()
+
+    @staticmethod
+    def _to_stay_out(alloc: BedAllocation, prop: PGProperty, room: Room, bed: Bed) -> StaySummaryOut:
+        return StaySummaryOut(
+            allocation_id=alloc.id,
+            property_id=prop.id,
+            property_name=prop.name,
+            room_id=room.id,
+            room_number=room.room_number,
+            bed_id=bed.id,
+            bed_number=bed.bed_number,
+            booking_id=alloc.booking_id,
+            start_date=alloc.start_date,
+            end_date=alloc.end_date,
+            monthly_rent=alloc.monthly_rent,
+            status=alloc.status,
+            checked_in_at=alloc.checked_in_at,
+            checked_out_at=alloc.checked_out_at,
+        )
+
+    @staticmethod
+    def _to_tenant_out(
+        tenant: Tenant,
+        *,
+        activation_required: bool = False,
+        activation_token: str | None = None,
+    ) -> TenantOut:
+        return TenantOut(
+            id=tenant.id,
+            owner_id=tenant.owner_id,
+            user_id=tenant.user_id,
+            full_name=tenant.full_name,
+            email=tenant.email,
+            phone=tenant.phone,
+            emergency_contact_name=tenant.emergency_contact_name,
+            emergency_contact_phone=tenant.emergency_contact_phone,
+            id_proof_type=tenant.id_proof_type,
+            id_proof_last4=tenant.id_proof_last4,
+            id_proof_doc_ref=tenant.id_proof_doc_ref,
+            date_of_birth=tenant.date_of_birth,
+            occupation=tenant.occupation,
+            permanent_address=tenant.permanent_address,
+            status=tenant.status,
+            activation_required=activation_required,
+            activation_token=activation_token,
+            created_at=tenant.created_at,
+            updated_at=tenant.updated_at,
+        )
+
+    def create_tenant(self, payload: TenantCreate, *, ip_address: str | None = None) -> TenantOut:
+        ctx = require_owner_context(self.identity)
+        email_norm = str(payload.email).strip().lower() if payload.email else None
+
+        existing_user: User | None = None
+        if email_norm:
+            existing_by_email = self.repo.get_by_email_ci(ctx.owner_id, email_norm)
+            if existing_by_email is not None:
+                return self._to_tenant_out(existing_by_email)
+
+            existing_user = self.auth_repo.get_user_by_email(email_norm)
+            if existing_user is not None:
+                if existing_user.role != "TENANT":
+                    raise ConflictError(
+                        "Email already belongs to a non-tenant account",
+                        error_code="EMAIL_ROLE_CONFLICT",
+                    )
+                existing_for_owner = self.repo.get_by_user_id_for_owner(ctx.owner_id, existing_user.id)
+                if existing_for_owner is not None:
+                    return self._to_tenant_out(existing_for_owner)
+
+        if self.repo.get_by_phone(ctx.owner_id, payload.phone) is not None:
+            raise ConflictError("A tenant with this phone number already exists", error_code="DUPLICATE_TENANT_PHONE")
+
+        activation_token_raw: str | None = None
+        activation_required = False
+        linked_user_id: uuid.UUID | None = None
+
+        if email_norm:
+            if existing_user is not None:
+                linked_user_id = existing_user.id
+                activation_required = existing_user.status == "PENDING"
+            else:
+                pending_user = self.auth_repo.create_user(
+                    email=email_norm,
+                    password_hash=hash_password(generate_opaque_token()),
+                    full_name=payload.full_name,
+                    phone=payload.phone.strip(),
+                    role="TENANT",
+                    status="PENDING",
+                    is_active=False,
+                    is_verified=False,
+                )
+                linked_user_id = pending_user.id
+                activation_required = True
+
+        tenant = Tenant(
+            owner_id=ctx.owner_id,
+            user_id=linked_user_id,
+            full_name=payload.full_name.strip(),
+            email=email_norm,
+            phone=payload.phone.strip(),
+            emergency_contact_name=payload.emergency_contact_name,
+            emergency_contact_phone=payload.emergency_contact_phone,
+            id_proof_type=payload.id_proof_type,
+            id_proof_last4=payload.id_proof_last4,
+            id_proof_doc_ref=payload.id_proof_doc_ref,
+            date_of_birth=payload.date_of_birth,
+            occupation=payload.occupation,
+            permanent_address=payload.permanent_address,
+            status="PROSPECT",
+        )
+        self.db.add(tenant)
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ConflictError(
+                "Email or phone is already linked to an existing tenant profile",
+                error_code="TENANT_CONFLICT",
+            ) from exc
+
+        if activation_required and linked_user_id is not None:
+            raw_tok = generate_opaque_token()
+            self.auth_repo.create_password_reset_token(
+                user_id=linked_user_id,
+                tenant_id=tenant.id,
+                purpose="TENANT_ACTIVATION",
+                token_hash=hash_token(raw_tok),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=72),
+            )
+            if self.settings.app_env != "production":
+                activation_token_raw = raw_tok
+
+        self.audit.record(
+            owner_id=ctx.owner_id,
+            actor_user_id=ctx.user_id,
+            actor_role=self.identity.role,
+            action="TENANT_CREATED",
+            entity_type="tenants",
+            entity_id=tenant.id,
+            new_values={"full_name": tenant.full_name, "linked_user": bool(linked_user_id)},
+            ip_address=ip_address,
+        )
+        self.db.flush()
+        self.db.refresh(tenant)
+        self.db.commit()
+        return self._to_tenant_out(
+            tenant,
+            activation_required=activation_required,
+            activation_token=activation_token_raw,
+        )
+
+    def list_tenants(
+        self,
+        *,
+        offset: int,
+        limit: int,
+        q: str | None = None,
+        status: str | None = None,
+    ) -> tuple[list[TenantOut], int]:
+        ctx = require_owner_context(self.identity)
+        items, total = self.repo.list_tenants(ctx.owner_id, offset=offset, limit=limit, q=q, status=status)
+        return [self._to_tenant_out(t) for t in items], total
+
+    def get_tenant(self, tenant_id: uuid.UUID) -> TenantOut:
+        ctx = require_owner_context(self.identity)
+        tenant = self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
+        return self._to_tenant_out(tenant)
+
+    def update_tenant(self, tenant_id: uuid.UUID, payload: TenantUpdate) -> TenantOut:
+        ctx = require_owner_context(self.identity)
+        tenant = self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
+        data = payload.model_dump(exclude_unset=True)
+        if "email" in data and data["email"] is not None:
+            data["email"] = str(data["email"]).strip().lower()
+        if "phone" in data and data["phone"] is not None:
+            data["phone"] = data["phone"].strip()
+        if "full_name" in data and data["full_name"] is not None:
+            data["full_name"] = data["full_name"].strip()
+
+        for field, val in data.items():
+            setattr(tenant, field, val)
+
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ConflictError("Duplicate tenant email or phone", error_code="TENANT_CONFLICT") from exc
+        self.db.refresh(tenant)
+        self.db.commit()
+        return self._to_tenant_out(tenant)
+
+    def get_active_stay(self, tenant_id: uuid.UUID) -> StaySummaryOut | None:
+        ctx = require_owner_context(self.identity)
+        self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
+        rows = self.repo.get_stays_for_tenant(tenant_id=tenant_id, owner_id=ctx.owner_id, active_only=True)
+        if not rows:
+            return None
+        return self._to_stay_out(*rows[0])
+
+    def get_stay_history(self, tenant_id: uuid.UUID) -> list[StaySummaryOut]:
+        ctx = require_owner_context(self.identity)
+        self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
+        rows = self.repo.get_stays_for_tenant(tenant_id=tenant_id, owner_id=ctx.owner_id, active_only=False)
+        return [self._to_stay_out(*r) for r in rows]
+
+    def get_my_stays_as_tenant(self) -> list[StaySummaryOut]:
+        ctx = require_tenant_context(self.identity)
+        rows = self.repo.get_stays_for_tenant(tenant_id=ctx.tenant_id, active_only=False)
+        return [self._to_stay_out(*r) for r in rows]
