@@ -104,6 +104,23 @@ export default function OwnerExpensesPage() {
     }
   }
 
+  async function handleDownloadReceipt(expense) {
+    try {
+      const res = await apiClient.get(`/expenses/${expense.id}/receipt`, {
+        responseType: "blob",
+      });
+      const blob = new Blob([res.data]);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `expense-receipt-${expense.id}`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      showError(extractApiError(err, "Failed to download receipt").message);
+    }
+  }
+
   const propMap = Object.fromEntries(properties.map((p) => [p.id, p.name]));
 
   return (
@@ -235,16 +252,28 @@ export default function OwnerExpensesPage() {
           {
             key: "actions",
             label: "Actions",
-            render: (r) =>
-              !r.is_voided ? (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-danger"
-                  onClick={() => setVoidModal({ show: true, expense: r, reason: "" })}
-                >
-                  Void
-                </button>
-              ) : null,
+            render: (r) => (
+              <div className="d-flex gap-1">
+                {r.receipt_url ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary"
+                    onClick={() => handleDownloadReceipt(r)}
+                  >
+                    Receipt
+                  </button>
+                ) : null}
+                {!r.is_voided ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-danger"
+                    onClick={() => setVoidModal({ show: true, expense: r, reason: "" })}
+                  >
+                    Void
+                  </button>
+                ) : null}
+              </div>
+            ),
           },
         ]}
       />

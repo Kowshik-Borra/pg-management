@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiClient, unwrapData } from "../../api/client";
 import FormField from "../../components/FormField";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import RevenueExpenseChart from "../../components/RevenueExpenseChart";
 import { useToast } from "../../context/ToastContext";
 import { extractApiError, formatINR } from "../../utils/formatters";
 
@@ -162,6 +163,8 @@ export default function OwnerReportsPage() {
               </div>
             </div>
           </div>
+
+          <RevenueExpenseChart monthly={revReport?.monthly || []} />
 
           <div className="card pgc-stat-card mb-4">
             <div className="card-header bg-white fw-semibold">Monthly Revenue Breakdown</div>

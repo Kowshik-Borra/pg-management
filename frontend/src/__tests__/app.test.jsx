@@ -444,4 +444,554 @@ describe("PG Connect Frontend (Phase 6)", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getByText(/PARTIAL/i)).toBeInTheDocument();
   });
+
+  it("renders Privacy Policy and Terms and Conditions pages cleanly", async () => {
+    const user = userEvent.setup();
+    renderApp("/login");
+
+    const privacyLink = screen.getByRole("link", { name: /Privacy Policy/i });
+    expect(privacyLink).toBeInTheDocument();
+    await user.click(privacyLink);
+
+    expect(await screen.findByRole("heading", { name: /^Privacy Policy$/i })).toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("link", { name: /Terms/i })[0]);
+    expect(
+      await screen.findByRole("heading", { name: /Terms and Conditions/i })
+    ).toBeInTheDocument();
+  });
+
+  it("renders public homepage empty state without login and displays search & detail pages", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/public/properties/featured" || url === "/public/properties/recent") {
+        return { data: { success: true, data: [] } };
+      }
+      if (url === "/public/properties") {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: "p-pub-1",
+                slug: "oakwood-pg",
+                name: "Oakwood Residency",
+                property_type: "CO_LIVING",
+                city: "Bengaluru",
+                locality: "HSR Layout",
+                state: "Karnataka",
+                pincode: "560102",
+                tagline: "Quiet rooms near Outer Ring Road",
+                primary_image_url: null,
+                min_monthly_rent: "8500.00",
+                max_monthly_rent: "12000.00",
+                available_beds: 2,
+                total_beds: 4,
+                sharing_types: ["DOUBLE", "SINGLE"],
+                food_availability: "INCLUDED",
+                food_monthly_charge: "0.00",
+                amenities: [{ id: "a-1", code: "WIFI", label: "Wi-Fi", category: "CONNECTIVITY" }],
+              },
+            ],
+            meta: { page: 1, page_size: 9, total_items: 1, total_pages: 1 },
+          },
+        };
+      }
+      if (url === "/public/properties/oakwood-pg") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "p-pub-1",
+              slug: "oakwood-pg",
+              name: "Oakwood Residency",
+              property_type: "CO_LIVING",
+              description: "Well-maintained PG with study tables and power backup.",
+              tagline: "Quiet rooms near Outer Ring Road",
+              address_line1: "45 27th Main",
+              address_line2: null,
+              locality: "HSR Layout",
+              city: "Bengaluru",
+              state: "Karnataka",
+              pincode: "560102",
+              latitude: null,
+              longitude: null,
+              min_monthly_rent: "8500.00",
+              max_monthly_rent: "12000.00",
+              available_beds: 2,
+              total_beds: 4,
+              food_availability: "INCLUDED",
+              food_monthly_charge: "0.00",
+              house_rules: ["No loud music after 10 PM"],
+              images: [],
+              amenities: [{ id: "a-1", code: "WIFI", label: "Wi-Fi", category: "CONNECTIVITY" }],
+              sharing_options: [
+                {
+                  room_type: "DOUBLE",
+                  room_count: 2,
+                  total_beds: 4,
+                  available_beds: 2,
+                  min_monthly_rent: "8500.00",
+                  max_monthly_rent: "8500.00",
+                  min_security_deposit: "15000.00",
+                },
+              ],
+              query_move_in_date: "2026-06-01",
+              query_end_date: null,
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    renderApp("/");
+    expect(await screen.findByText(/No published PG listings yet/i)).toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("link", { name: /Explore PGs/i })[0]);
+    expect(await screen.findByText("Oakwood Residency")).toBeInTheDocument();
+    expect(screen.getByText(/2 \/ 4 beds available/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: /View Details/i }));
+    expect(await screen.findByText(/Well-maintained PG with study tables/i)).toBeInTheDocument();
+    expect(screen.getByText(/No loud music after 10 PM/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 \/ 4 free/i)).toBeInTheDocument();
+  });
+
+  it("allows PG_OWNER to save listing details, amenities, and publish property", async () => {
+    const user = userEvent.setup();
+    setAccessToken("owner-token");
+
+    let listingState = {
+      property_id: "p-1",
+      property_name: "Sunrise PG",
+      property_status: "ACTIVE",
+      is_published: false,
+      published_at: null,
+      tagline: "",
+      locality: "",
+      food_availability: "NOT_AVAILABLE",
+      food_monthly_charge: "0.00",
+      amenities: [],
+    };
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-o", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/properties") {
+        return { data: { success: true, data: [{ id: "p-1", name: "Sunrise PG", status: "ACTIVE" }] } };
+      }
+      if (url === "/properties/p-1/listing") {
+        return { data: { success: true, data: listingState } };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const putSpy = vi.spyOn(apiClient, "put").mockImplementation(async (url, body) => {
+      if (url === "/properties/p-1/listing") {
+        listingState = { ...listingState, ...body };
+        return { data: { success: true, data: listingState } };
+      }
+      throw new Error(`Unexpected PUT ${url}`);
+    });
+
+    const patchSpy = vi.spyOn(apiClient, "patch").mockImplementation(async (url, body) => {
+      if (url === "/properties/p-1/listing/publish") {
+        listingState = { ...listingState, is_published: body.is_published, published_at: "2026-12-13T12:00:00Z" };
+        return { data: { success: true, data: listingState } };
+      }
+      throw new Error(`Unexpected PATCH ${url}`);
+    });
+
+    renderApp("/owner/listings", { skipBootstrap: false });
+
+    const localityInput = await screen.findByLabelText(/Locality \/ Neighborhood/i);
+    await user.type(localityInput, "Indiranagar");
+    await user.click(screen.getByLabelText(/High-Speed Wi-Fi/i));
+    await user.click(screen.getByRole("button", { name: /Save Listing Details/i }));
+
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(
+        "/properties/p-1/listing",
+        expect.objectContaining({
+          locality: "Indiranagar",
+          amenities: [expect.objectContaining({ code: "WIFI" })],
+        })
+      )
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Publish Listing$/i }));
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith("/properties/p-1/listing/publish", {
+        is_published: true,
+      })
+    );
+    expect(await screen.findByRole("button", { name: /Unpublish Listing/i })).toBeInTheDocument();
+  });
+
+  it("lets PG_OWNER manage and publish weekly food menu and displays it publicly", async () => {
+    const user = userEvent.setup();
+    setAccessToken("owner-token");
+
+    let menuState = {
+      property_id: "p-1",
+      property_name: "Sunrise PG",
+      menu_id: "fm-1",
+      is_published: false,
+      notes: "",
+      food_availability: "INCLUDED",
+      food_monthly_charge: "0.00",
+      items: [],
+    };
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-o", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/properties") {
+        return { data: { success: true, data: [{ id: "p-1", name: "Sunrise PG", status: "ACTIVE" }] } };
+      }
+      if (url === "/properties/p-1/food-menu") {
+        return { data: { success: true, data: menuState } };
+      }
+      if (url === "/public/properties/sunrise-pg/food-menu") {
+        return {
+          data: {
+            success: true,
+            data: {
+              property_slug: "sunrise-pg",
+              property_name: "Sunrise PG",
+              is_published: true,
+              food_availability: "INCLUDED",
+              food_monthly_charge: "0.00",
+              notes: "Fresh meals daily",
+              items: [
+                {
+                  id: "i-1",
+                  day_of_week: 1,
+                  meal_type: "BREAKFAST",
+                  item_description: "Poha & Tea",
+                  diet_type: "VEG",
+                },
+              ],
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const putSpy = vi.spyOn(apiClient, "put").mockImplementation(async (url, body) => {
+      if (url === "/properties/p-1/food-menu") {
+        menuState = { ...menuState, ...body, items: body.items.map((i, idx) => ({ id: `i-${idx}`, ...i })) };
+        return { data: { success: true, data: menuState } };
+      }
+      throw new Error(`Unexpected PUT ${url}`);
+    });
+
+    const patchSpy = vi.spyOn(apiClient, "patch").mockImplementation(async (url, body) => {
+      if (url === "/properties/p-1/food-menu/publish") {
+        menuState = { ...menuState, is_published: body.is_published };
+        return { data: { success: true, data: menuState } };
+      }
+      throw new Error(`Unexpected PATCH ${url}`);
+    });
+
+    renderApp("/owner/food-menu", { skipBootstrap: false });
+
+    const monBreakfast = await screen.findByLabelText(/Monday Breakfast items/i);
+    await user.type(monBreakfast, "Poha & Tea");
+    await user.click(screen.getByRole("button", { name: /Save Weekly Menu/i }));
+
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(
+        "/properties/p-1/food-menu",
+        expect.objectContaining({
+          items: [expect.objectContaining({ day_of_week: 1, meal_type: "BREAKFAST", item_description: "Poha & Tea" })],
+        })
+      )
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Publish Menu$/i }));
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith("/properties/p-1/food-menu/publish", { is_published: true })
+    );
+
+    // Public food menu page renders published items cleanly without login.
+    setAccessToken(null);
+    renderApp("/pgs/sunrise-pg/food-menu", { skipBootstrap: true });
+    expect(await screen.findByText(/Sunrise PG: Weekly Food Menu/i)).toBeInTheDocument();
+    expect(screen.getByText("Poha & Tea")).toBeInTheDocument();
+  });
+
+  it("submits public booking enquiry without login and lets PG_OWNER review and convert it", async () => {
+    const user = userEvent.setup();
+
+    // 1. Public visitor submits enquiry on standalone enquiry page
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/public/properties/oakwood-pg") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "p-pub-1",
+              slug: "oakwood-pg",
+              name: "Oakwood Residency",
+              city: "Bengaluru",
+              locality: "HSR Layout",
+              available_beds: 2,
+              total_beds: 4,
+              sharing_options: [{ room_type: "DOUBLE" }],
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const postEnquirySpy = vi.spyOn(apiClient, "post").mockImplementation(async (url) => {
+      if (url === "/public/properties/oakwood-pg/enquiries") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "inq-1",
+              property_slug: "oakwood-pg",
+              property_name: "Oakwood Residency",
+              status: "NEW",
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    renderApp("/pgs/oakwood-pg/enquire", { skipBootstrap: true });
+    await user.type(await screen.findByLabelText(/Your Name/i), "Kiran Rao");
+    await user.type(screen.getByLabelText(/Phone Number/i), "9888877777");
+    await user.click(screen.getByRole("button", { name: /Submit Booking Enquiry/i }));
+
+    await waitFor(() =>
+      expect(postEnquirySpy).toHaveBeenCalledWith(
+        "/public/properties/oakwood-pg/enquiries",
+        expect.objectContaining({ visitor_name: "Kiran Rao", visitor_phone: "9888877777" })
+      )
+    );
+    expect(await screen.findByText(/Enquiry Received/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not automatically reserve a bed/i)).toBeInTheDocument();
+
+    // 2. Owner reviews & converts enquiry in OwnerInquiriesPage
+    vi.restoreAllMocks();
+    setAccessToken("owner-token");
+    let inquiryRow = {
+      id: "inq-1",
+      property_id: "p-pub-1",
+      property_name: "Oakwood Residency",
+      visitor_name: "Kiran Rao",
+      visitor_phone: "9888877777",
+      visitor_email: null,
+      preferred_move_in_date: "2026-07-01",
+      preferred_room_type: "DOUBLE",
+      message: "Need bed",
+      status: "NEW",
+    };
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-o", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/inquiries") {
+        return {
+          data: {
+            success: true,
+            data: [inquiryRow],
+            meta: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+          },
+        };
+      }
+      if (url === "/properties/p-pub-1/availability") {
+        return {
+          data: {
+            success: true,
+            data: [{ bed_id: "bed-1", room_number: "101", bed_number: "A", monthly_rent: "8500.00" }],
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    vi.spyOn(apiClient, "patch").mockImplementation(async (url, body) => {
+      if (url === "/inquiries/inq-1") {
+        inquiryRow = { ...inquiryRow, status: body.status };
+        return { data: { success: true, data: inquiryRow } };
+      }
+      throw new Error(`Unexpected PATCH ${url}`);
+    });
+
+    const convertSpy = vi.spyOn(apiClient, "post").mockImplementation(async (url) => {
+      if (url === "/inquiries/inq-1/convert-booking") {
+        inquiryRow = { ...inquiryRow, status: "CONVERTED", converted_booking_id: "bk-99" };
+        return { data: { success: true, data: { inquiry: inquiryRow } } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    renderApp("/owner/inquiries", { skipBootstrap: false });
+
+    const approveBtn = await screen.findByRole("button", { name: /^Approve$/i });
+    await user.click(approveBtn);
+
+    const convertOpenBtn = await screen.findByRole("button", { name: /Convert to Booking/i });
+    await user.click(convertOpenBtn);
+
+    const createBookingBtn = await screen.findByRole("button", { name: /^Create Booking$/i });
+    await user.click(createBookingBtn);
+
+    await waitFor(() =>
+      expect(convertSpy).toHaveBeenCalledWith(
+        "/inquiries/inq-1/convert-booking",
+        expect.objectContaining({ preferred_bed_id: "bed-1" })
+      )
+    );
+    const tbl = await screen.findByRole("table");
+    expect(within(tbl).getByText(/^CONVERTED$/)).toBeInTheDocument();
+  });
+
+  it("renders OwnerReportsPage financial summary tables and Chart.js trend panel cleanly", async () => {
+    setAccessToken("owner-token");
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-o", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/properties") {
+        return { data: { success: true, data: [{ id: "p-1", name: "Oak PG" }] } };
+      }
+      if (url === "/reports/revenue") {
+        return {
+          data: {
+            success: true,
+            data: {
+              total_billed: "18000.00",
+              total_collected: "12000.00",
+              total_outstanding: "6000.00",
+              monthly: [{ month: "2026-06", billed: "18000.00", collected: "12000.00", outstanding: "6000.00" }],
+            },
+          },
+        };
+      }
+      if (url === "/reports/expenses") {
+        return {
+          data: {
+            success: true,
+            data: {
+              total_expenses: "3000.00",
+              breakdown: [{ month: "2026-06", category: "ELECTRICITY", total: "3000.00" }],
+              profitability: [
+                {
+                  property_id: "p-1",
+                  property_name: "Oak PG",
+                  collected_revenue: "12000.00",
+                  total_expenses: "3000.00",
+                  net_operating_income: "9000.00",
+                },
+              ],
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    renderApp("/owner/reports", { skipBootstrap: false });
+    expect(await screen.findByText(/Monthly Billed vs Collected Trend/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Monthly Revenue Chart/i)).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Oak PG" })).toBeInTheDocument();
+  });
+
+  it("updates page titles per route, renders skip links, and handles mobile drawer and Escape modal accessibility", async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/public/properties/featured" || url === "/public/properties/recent") {
+        return { data: { success: true, data: [] } };
+      }
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-o", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/properties") {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: "p-1",
+                name: "Alpha PG",
+                city: "BLR",
+                state: "KA",
+                pincode: "560001",
+                property_type: "CO_LIVING",
+                status: "ACTIVE",
+                bed_counts: { available_beds: 1, total_beds: 1 },
+                images: [],
+              },
+            ],
+            meta: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+          },
+        };
+      }
+      return { data: { success: true, data: [] } };
+    });
+
+    renderApp("/");
+    await waitFor(() => expect(document.title).toBe("PG Connect | Find Paying Guest Accommodation"));
+    expect(screen.getByRole("link", { name: /Skip to main content/i })).toHaveAttribute("href", "#pgc-main-content");
+
+    await user.click(screen.getAllByRole("link", { name: /Privacy Policy/i })[0]);
+    await waitFor(() => expect(document.title).toBe("Privacy Policy | PG Connect"));
+
+    await user.click(screen.getByRole("link", { name: /Sign In/i }));
+    await waitFor(() => expect(document.title).toBe("Sign In | PG Connect"));
+
+    // Portal mobile menu drawer & ConfirmModal Escape close
+    setAccessToken("owner-token");
+    renderApp("/owner/properties", { skipBootstrap: false });
+    await waitFor(() => expect(document.title).toBe("Owner Management Portal | PG Connect"));
+
+    await user.click(screen.getByRole("button", { name: /Open navigation menu/i }));
+    expect(screen.getByRole("dialog", { name: /Mobile Navigation/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Close navigation menu/i }));
+    expect(screen.queryByRole("dialog", { name: /Mobile Navigation/i })).not.toBeInTheDocument();
+
+    const archiveBtn = await screen.findByRole("button", { name: /^Archive$/i });
+    await user.click(archiveBtn);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

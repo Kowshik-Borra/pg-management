@@ -1,5 +1,12 @@
 from app.database.base import Base
 from app.models.auth import OwnerProfile, PasswordResetToken, RefreshToken, User
+from app.models.discovery import (
+    BookingInquiry,
+    FoodMenu,
+    FoodMenuItem,
+    PropertyAmenity,
+    PropertyListing,
+)
 from app.models.finance import (
     Deposit,
     DepositTransaction,
@@ -35,6 +42,11 @@ __all__ = [
     "PasswordResetToken",
     "PGProperty",
     "PropertyImage",
+    "PropertyListing",
+    "PropertyAmenity",
+    "FoodMenu",
+    "FoodMenuItem",
+    "BookingInquiry",
     "Building",
     "Floor",
     "Room",

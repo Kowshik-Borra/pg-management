@@ -3,6 +3,7 @@ import { apiClient, unwrapData, unwrapEnvelope } from "../../api/client";
 import ConfirmModal from "../../components/ConfirmModal";
 import DataTable from "../../components/DataTable";
 import FormField from "../../components/FormField";
+import PropertyMap from "../../components/PropertyMap";
 import StatusBadge from "../../components/StatusBadge";
 import { useToast } from "../../context/ToastContext";
 import { extractApiError } from "../../utils/formatters";
@@ -18,6 +19,7 @@ const EMPTY_FORM = {
   latitude: "",
   longitude: "",
   description: "",
+  house_rules_text: "",
 };
 
 export default function OwnerPropertiesPage() {
@@ -91,6 +93,7 @@ export default function OwnerPropertiesPage() {
       latitude: prop.latitude ?? "",
       longitude: prop.longitude ?? "",
       description: prop.description || "",
+      house_rules_text: Array.isArray(prop.house_rules) ? prop.house_rules.join("\n") : "",
     });
     setFormError("");
     setFieldErrors({});
@@ -135,6 +138,10 @@ export default function OwnerPropertiesPage() {
         latitude: String(form.latitude).trim() === "" ? null : String(form.latitude).trim(),
         longitude: String(form.longitude).trim() === "" ? null : String(form.longitude).trim(),
         description: form.description.trim() || null,
+        house_rules: form.house_rules_text
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
       };
       if (editingId) {
         await apiClient.put(`/properties/${editingId}`, payload);
@@ -373,7 +380,19 @@ export default function OwnerPropertiesPage() {
                     onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))}
                   />
                 </div>
-                <div className="col-12">
+                <div className="col-12 mb-3">
+                  <PropertyMap
+                    interactive
+                    latitude={form.latitude}
+                    longitude={form.longitude}
+                    label="Set Property Coordinates"
+                    height="220px"
+                    onSelectCoordinates={(lat, lng) =>
+                      setForm((f) => ({ ...f, latitude: lat, longitude: lng }))
+                    }
+                  />
+                </div>
+                <div className="col-md-6">
                   <FormField
                     name="description"
                     label="Description"
@@ -381,6 +400,16 @@ export default function OwnerPropertiesPage() {
                     rows={2}
                     value={form.description}
                     onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+                  />
+                </div>
+                <div className="col-md-6">
+                  <FormField
+                    name="house_rules_text"
+                    label="House Rules (one per line)"
+                    type="textarea"
+                    rows={2}
+                    value={form.house_rules_text}
+                    onChange={(e) => setForm((f) => ({ ...f, house_rules_text: e.target.value }))}
                   />
                 </div>
               </div>

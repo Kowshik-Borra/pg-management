@@ -31,6 +31,16 @@ class SlidingWindowRateLimiter:
                 )
             q.append(now)
 
+            # Evict stale buckets when map grows large to prevent unbounded memory growth.
+            if len(self._hits) > 2048:
+                stale_keys = [
+                    k
+                    for k, entries in self._hits.items()
+                    if not entries or entries[-1] <= cutoff
+                ]
+                for stale in stale_keys:
+                    del self._hits[stale]
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()

@@ -25,7 +25,7 @@ export default function StatusBadge({ status }) {
   const variant = STATUS_VARIANT_MAP[key] || "secondary";
   const textClass = variant === "warning" || variant === "info" ? "text-dark" : "";
   return (
-    <span className={`badge text-bg-${variant} ${textClass} fw-semibold`}>
+    <span className={`pgc-badge text-bg-${variant} ${textClass}`}>
       {key.replace(/_/g, " ")}
     </span>
   );

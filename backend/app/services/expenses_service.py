@@ -1,17 +1,18 @@
 from datetime import date, datetime, timezone
+from pathlib import Path
 import uuid
 
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import AuthenticatedIdentity
-from app.core.exceptions import ConflictError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.models.finance import Expense
 from app.repositories.expenses_repository import ExpenseRepository
 from app.schemas.expenses import ExpenseCreate, ExpenseOut, ExpenseUpdate
 from app.services.audit_service import AuditService
 from app.services.isolation import require_owner_context
-from app.utils.file_upload import RECEIPT_MIME_TO_EXT, save_validated_upload
+from app.utils.file_upload import RECEIPT_MIME_TO_EXT, resolve_upload_file, save_private_upload
 
 
 class ExpenseService:
@@ -64,16 +65,26 @@ class ExpenseService:
         if exp.is_voided:
             raise ConflictError("Cannot attach receipt to a voided expense", error_code="EXPENSE_VOIDED")
 
-        receipt_url = save_validated_upload(
+        receipt_ref = save_private_upload(
             file,
             subdir=f"expenses/{exp.property_id}",
             allowed_mimes=RECEIPT_MIME_TO_EXT,
         )
-        exp.receipt_url = receipt_url
+        exp.receipt_url = receipt_ref
         self.db.flush()
         self.db.refresh(exp)
         self.db.commit()
         return ExpenseOut.model_validate(exp)
+
+    def get_receipt_file(self, expense_id: uuid.UUID) -> tuple[Path, str]:
+        ctx = require_owner_context(self.identity)
+        exp = self.repo.get_for_owner_or_404(expense_id, ctx.owner_id, resource_name="Expense")
+        if not exp.receipt_url:
+            raise NotFoundError("Expense receipt not found", error_code="RECEIPT_NOT_FOUND")
+        resolved = resolve_upload_file(exp.receipt_url)
+        if resolved is None:
+            raise NotFoundError("Expense receipt file missing", error_code="RECEIPT_NOT_FOUND")
+        return resolved
 
     def list_expenses(
         self,

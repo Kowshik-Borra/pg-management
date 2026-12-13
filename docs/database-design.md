@@ -72,7 +72,7 @@ erDiagram
 
 ---
 
-## 4. Table Catalog (27 Tables through Migration 0006)
+## 4. Table Catalog (32 Tables through Migration 0009)
 
 ### Authentication (Tables 1–4)
 | # | Table | Purpose | Key Constraints & Phase Updates |
@@ -112,7 +112,7 @@ erDiagram
 | 21 | `deposit_transactions` | Immutable deposit ledger (`COLLECTION`, `DEDUCTION`, `REFUND`, `ADJUSTMENT`) | `fn_get_deposit_balance(id)` derives balance; `FOR UPDATE` trigger blocks negative balance & blocks `UPDATE`/`DELETE` |
 | 22 | `expenses` | Property operating expenses | Categories include `ELECTRICITY`, `WATER`, `MAINTENANCE`, `SALARY`, `FOOD`, `OTHER` (`0006`); soft-void (`is_voided`, `voided_at`, `void_reason`) |
 
-### Operations & Auditing (Tables 23–27)
+### Operations & Auditing (Tables 23 to 27)
 | # | Table | Purpose | Key Constraints |
 |---|---|---|---|
 | 23 | `complaints` | Tenant complaints linked to property & tenant | Composite FKs `(property_id, owner_id)`, `(tenant_id, owner_id)` |
@@ -121,17 +121,29 @@ erDiagram
 | 26 | `notifications` | User-targeted alerts | Indexed on `(user_id, is_read, created_at)` |
 | 27 | `audit_logs` | Security & domain audit trail | `owner_id` nullable for platform auth events (`0003`); append-only (`UPDATE`/`DELETE` revoked from `pgconnect_app` + trigger) |
 
+### Public Discovery, Food Menus & Booking Enquiries (Tables 28 to 32)
+| # | Table | Purpose | Key Constraints & RLS |
+|---|---|---|---|
+| 28 | `property_listings` | Marketplace publishing flag, locality, tagline, food availability/charge | `UNIQUE (property_id)`, composite FK to `pg_properties`; `PUBLIC` SELECT only when `is_published` + `ACTIVE` + approved owner |
+| 29 | `property_amenities` | Searchable normalized property facilities | `UNIQUE (property_id, code)`, composite FK to `pg_properties`; `PUBLIC` SELECT when publicly listed |
+| 30 | `food_menus` | Weekly food menu header per property | `UNIQUE (property_id)`, composite FK to `pg_properties`; `PUBLIC` SELECT only when `is_published` + property publicly listed |
+| 31 | `food_menu_items` | Monday to Sunday meal slots (`BREAKFAST`, `LUNCH`, `SNACKS`, `DINNER`) | `UNIQUE (food_menu_id, day_of_week, meal_type)`, `day_of_week` 1 to 7, `diet_type` (`VEG`/`NON_VEG`/`VEG_AND_NON_VEG`) |
+| 32 | `booking_inquiries` | Non-allocating visitor booking enquiries (`NEW`, `CONTACTED`, `APPROVED`, `REJECTED`, `CONVERTED`) | Composite FK to `pg_properties`, optional FK to `bookings`; zero direct `PUBLIC` `SELECT` (submitted only via `fn_public_submit_booking_inquiry()`) |
+
 ---
 
 ## 5. Migrations (Alembic)
 
 Alembic revisions in `backend/alembic/versions/`:
-1. `0001_initial_schema.py` — Phase 2 baseline 25 tables, extensions (`pgcrypto`, `btree_gist`), functions, triggers, and constraints.
-2. `0002_rls_policies.py` — Grants for `pgconnect_app` and `ENABLE` + `FORCE` Row-Level Security policies.
-3. `0003_phase3_auth_and_audit_updates.py` — `users.status`, nullable `audit_logs.owner_id`, `password_reset_tokens.purpose` & `tenant_id`.
-4. `0004_tenant_activation_fn.py` — Helper function/policy updates for tenant activation.
-5. `0005_phase4_prop_tenant_book.py` — Property `status` & coordinate checks, tenant PII metadata replacement, booking/allocation status updates & `app_tenant_has_property_access()`.
-6. `0006_phase5_financials.py` — `rent_invoices.billing_month`, `owner_receipt_counters`, `rent_adjustments` + RLS, `expenses` soft-void & categories.
+1. `0001_initial_schema.py`: Phase 2 baseline 25 tables, extensions (`pgcrypto`, `btree_gist`), functions, triggers, and constraints.
+2. `0002_rls_policies.py`: Grants for `pgconnect_app` and `ENABLE` + `FORCE` Row-Level Security policies.
+3. `0003_phase3_auth_and_audit_updates.py`: `users.status`, nullable `audit_logs.owner_id`, `password_reset_tokens.purpose` & `tenant_id`.
+4. `0004_tenant_activation_fn.py`: Helper function/policy updates for tenant activation.
+5. `0005_phase4_prop_tenant_book.py`: Property `status` & coordinate checks, tenant PII metadata replacement, booking/allocation status updates & `app_tenant_has_property_access()`.
+6. `0006_phase5_financials.py`: `rent_invoices.billing_month`, `owner_receipt_counters`, `rent_adjustments` + RLS, `expenses` soft-void & categories.
+7. `0007_public_discovery_and_listings.py` (`0007_discovery_listings`): `property_listings`, `property_amenities`, `app_is_property_publicly_listed()`, `app_public_is_bed_available()`, and scoped `PUBLIC` RLS policies.
+8. `0008_food_menus.py`: `food_menus`, `food_menu_items`, and `PG_OWNER`/`TENANT`/`PUBLIC` RLS policies.
+9. `0009_booking_inquiries.py`: `booking_inquiries`, `PG_OWNER` isolation RLS, and `fn_public_submit_booking_inquiry()`.
 
 Run from `backend\` using the `.venv` tools:
 - **Apply all migrations**: `..\.venv\Scripts\alembic.exe upgrade head`

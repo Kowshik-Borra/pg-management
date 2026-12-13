@@ -22,6 +22,14 @@ function AuthCard({ title, subtitle, children, footer }) {
             </div>
             {footer ? <div className="card-footer bg-white text-center py-3 small">{footer}</div> : null}
           </div>
+          <div className="text-center mt-3 small text-muted d-flex justify-content-center gap-3">
+            <Link to="/privacy" className="text-decoration-none text-secondary">
+              Privacy Policy
+            </Link>
+            <Link to="/terms" className="text-decoration-none text-secondary">
+              Terms and Conditions
+            </Link>
+          </div>
         </div>
       </div>
     </div>

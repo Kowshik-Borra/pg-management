@@ -136,7 +136,17 @@ def test_deposits_expenses_reports_excel_and_isolation(
         files={"file": ("bill.pdf", io.BytesIO(VALID_PDF), "application/pdf")},
     )
     assert rec_up.status_code == 200
-    assert rec_up.json()["data"]["receipt_url"].endswith(".pdf")
+    rec_ref = rec_up.json()["data"]["receipt_url"]
+    assert rec_ref.endswith(".pdf")
+    assert rec_ref.startswith("_private/")
+
+    # Private expense receipts must NOT be publicly accessible, and must obey owner isolation.
+    assert client.get(f"/uploads/{rec_ref}").status_code == 404
+    assert client.get(f"/api/v1/expenses/{e1_id}/receipt").status_code == 401
+    assert client.get(f"/api/v1/expenses/{e1_id}/receipt", headers=headers_b).status_code == 404
+    dl_a = client.get(f"/api/v1/expenses/{e1_id}/receipt", headers=headers_a)
+    assert dl_a.status_code == 200
+    assert dl_a.content == VALID_PDF
 
     e2 = client.post(
         "/api/v1/expenses",

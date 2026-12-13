@@ -2,6 +2,7 @@ from datetime import date
 import uuid
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import AuthenticatedIdentity, require_roles
@@ -41,6 +42,16 @@ def upload_expense_receipt(
 ) -> ApiResponse[ExpenseOut]:
     exp = ExpenseService(db, identity).upload_receipt(expense_id, file)
     return ApiResponse(success=True, message="Expense receipt uploaded", data=exp)
+
+
+@router.get("/{expense_id}/receipt")
+def download_expense_receipt(
+    expense_id: uuid.UUID,
+    identity: AuthenticatedIdentity = Depends(require_roles("PG_OWNER")),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    path, media_type = ExpenseService(db, identity).get_receipt_file(expense_id)
+    return FileResponse(path=str(path), media_type=media_type, filename=path.name)
 
 
 @router.get("", response_model=ApiResponse[list[ExpenseOut]])

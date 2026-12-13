@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 export default function ConfirmModal({
   show,
@@ -11,8 +11,11 @@ export default function ConfirmModal({
   onConfirm,
   onCancel,
 }) {
+  const cancelBtnRef = useRef(null);
+
   useEffect(() => {
     if (!show) return undefined;
+    cancelBtnRef.current?.focus();
     const onKeyDown = (e) => {
       if (e.key === "Escape" && !submitting) {
         onCancel?.();
@@ -54,6 +57,7 @@ export default function ConfirmModal({
             </div>
             <div className="modal-footer">
               <button
+                ref={cancelBtnRef}
                 type="button"
                 className="btn btn-outline-secondary"
                 disabled={submitting}

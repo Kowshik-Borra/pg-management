@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import AuthenticatedIdentity
 from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
 from app.models.property import Bed, Building, Floor, PGProperty, PropertyImage, Room
+from app.repositories.discovery_repository import DiscoveryRepository
 from app.repositories.properties_repository import PropertyRepository
 from app.schemas.properties import (
     AvailableBedOut,
@@ -203,6 +204,8 @@ class PropertyService:
             prop.is_active = True
 
         prop.status = new_status
+        if new_status in ("ARCHIVED", "DRAFT"):
+            DiscoveryRepository(self.db).unpublish_if_exists(self.ctx.owner_id, prop.id)
         self.audit.record(
             owner_id=self.ctx.owner_id,
             actor_user_id=self.ctx.user_id,

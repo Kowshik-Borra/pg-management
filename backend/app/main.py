@@ -36,8 +36,10 @@ def create_app() -> FastAPI:
     upload_path = Path(settings.upload_dir)
     if not upload_path.is_absolute():
         upload_path = BACKEND_DIR / upload_path
-    upload_path.mkdir(parents=True, exist_ok=True)
-    application.mount("/uploads", StaticFiles(directory=str(upload_path)), name="uploads")
+    public_props_dir = upload_path / "properties"
+    public_props_dir.mkdir(parents=True, exist_ok=True)
+    # Expose only public property photos statically; private receipts stay behind authenticated APIs.
+    application.mount("/uploads/properties", StaticFiles(directory=str(public_props_dir)), name="uploads-properties")
 
     return application
 

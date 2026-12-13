@@ -62,7 +62,7 @@ export default function OwnerStaysPage() {
   async function handleCheckIn(allocation) {
     try {
       await apiClient.post(`/allocations/${allocation.id}/check-in`, {});
-      showSuccess("Tenant checked in — allocation is now ACTIVE");
+      showSuccess("Tenant checked in: allocation is now ACTIVE");
       await loadAllocations();
     } catch (err) {
       showError(extractApiError(err, "Check-in failed").message);

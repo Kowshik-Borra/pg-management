@@ -13,6 +13,9 @@ const ROLE_NAV_ITEMS = {
   PG_OWNER: [
     { to: "/owner/dashboard", label: "Dashboard" },
     { to: "/owner/properties", label: "Properties" },
+    { to: "/owner/listings", label: "Public Listing" },
+    { to: "/owner/food-menu", label: "Food Menu" },
+    { to: "/owner/inquiries", label: "Enquiries" },
     { to: "/owner/structure", label: "Buildings & Rooms" },
     { to: "/owner/tenants", label: "Tenants" },
     { to: "/owner/bookings", label: "Bookings" },
@@ -63,6 +66,13 @@ export default function AppLayout() {
 
   return (
     <div className="d-flex pgc-shell">
+      <a
+        href="#pgc-main-content"
+        className="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary btn-sm"
+        style={{ zIndex: 1100 }}
+      >
+        Skip to main content
+      </a>
       {/* Desktop persistent sidebar */}
       <aside className="pgc-sidebar d-none d-lg-flex flex-column p-3">
         <div className="mb-4 pb-2 border-bottom border-secondary">
@@ -134,7 +144,7 @@ export default function AppLayout() {
           </div>
         </header>
 
-        <main className="flex-grow-1 p-3 p-md-4">
+        <main id="pgc-main-content" className="flex-grow-1 p-3 p-md-4" tabIndex={-1}>
           <Outlet />
         </main>
       </div>

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"])
     login_rate_limit_per_minute: int = Field(default=10, ge=1)
     password_reset_rate_limit_per_minute: int = Field(default=5, ge=1)
+    enquiry_rate_limit_per_minute: int = Field(default=5, ge=1)
 
     # Uploads
     upload_dir: str = "uploads"

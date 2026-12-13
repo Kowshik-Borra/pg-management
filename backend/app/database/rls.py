@@ -45,6 +45,11 @@ def clear_rls_context(session: Session) -> None:
     set_rls_context(session)
 
 
+def set_public_rls_context(session: Session) -> None:
+    """Set transaction-local PostgreSQL RLS context for scoped anonymous public discovery."""
+    set_rls_context(session, role="PUBLIC")
+
+
 @contextmanager
 def rls_transaction(
     session: Session,
