@@ -83,6 +83,8 @@ class PublicPropertyCardOut(BaseModel):
     primary_image_url: str | None
     min_monthly_rent: Decimal | None
     max_monthly_rent: Decimal | None
+    latitude: Decimal | None = None
+    longitude: Decimal | None = None
     available_beds: int
     total_beds: int
     sharing_types: list[str] = Field(default_factory=list)

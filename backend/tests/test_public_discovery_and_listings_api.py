@@ -122,6 +122,8 @@ def test_public_search_filters_availability_and_privacy_boundary(
     prop_a.name = "Sunrise Co-Living"
     prop_a.property_type = "CO_LIVING"
     prop_a.city = "Bengaluru"
+    prop_a.latitude = Decimal("12.935200")
+    prop_a.longitude = Decimal("77.624500")
     prop_a.house_rules = ["No smoking indoors", "Quiet hours after 10 PM"]
     prop_a.status = "ACTIVE"
 
@@ -190,14 +192,17 @@ def test_public_search_filters_availability_and_privacy_boundary(
     assert rec.status_code == 200
     assert len(rec.json()["data"]) == 2
 
-    # 2. Filter by city, pg_type, max_rent, and amenities.
+    # 2. Filter by city, pg_type, max_rent, and amenities (coordinates exposed for map view when present).
     blr = client.get("/api/v1/public/properties?city=Bengaluru&amenities=WIFI")
     assert blr.status_code == 200
     assert [p["slug"] for p in blr.json()["data"]] == ["sunrise-koramangala"]
+    assert Decimal(blr.json()["data"][0]["latitude"]) == Decimal("12.935200")
+    assert Decimal(blr.json()["data"][0]["longitude"]) == Decimal("77.624500")
 
     budget = client.get("/api/v1/public/properties?pg_type=WOMENS&max_rent=7500")
     assert budget.status_code == 200
     assert [p["slug"] for p in budget.json()["data"]] == ["pearl-womens-indiranagar"]
+    assert budget.json()["data"][0]["latitude"] is None
 
     # 3. Date-aware availability on search and detail views (July booked -> 0 available; Aug open -> 1 available).
     july_search = client.get("/api/v1/public/properties?city=Bengaluru&move_in_date=2026-07-05&end_date=2026-07-20")

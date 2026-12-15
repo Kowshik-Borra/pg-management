@@ -6,7 +6,13 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import AuthenticatedIdentity, require_roles
 from app.database.connection import get_db
 from app.schemas.common import ApiResponse, PaginationParams
-from app.schemas.tenants import StaySummaryOut, TenantCreate, TenantOut, TenantUpdate
+from app.schemas.tenants import (
+    StaySummaryOut,
+    TenantActivationInviteOut,
+    TenantCreate,
+    TenantOut,
+    TenantUpdate,
+)
 from app.services.tenants_service import TenantService
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
@@ -66,6 +72,19 @@ def get_tenant(
 ) -> ApiResponse[TenantOut]:
     tenant = TenantService(db, identity).get_tenant(tenant_id)
     return ApiResponse(success=True, message="Tenant fetched", data=tenant)
+
+
+@router.post("/{tenant_id}/activation-invite", response_model=ApiResponse[TenantActivationInviteOut])
+def issue_tenant_activation_invite(
+    tenant_id: uuid.UUID,
+    request: Request,
+    identity: AuthenticatedIdentity = Depends(require_roles("PG_OWNER")),
+    db: Session = Depends(get_db),
+) -> ApiResponse[TenantActivationInviteOut]:
+    invite = TenantService(db, identity).issue_activation_invite(
+        tenant_id, ip_address=_client_ip(request)
+    )
+    return ApiResponse(success=True, message="Tenant activation invite generated", data=invite)
 
 
 @router.put("/{tenant_id}", response_model=ApiResponse[TenantOut])

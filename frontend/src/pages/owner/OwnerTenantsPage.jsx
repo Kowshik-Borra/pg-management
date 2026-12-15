@@ -112,6 +112,7 @@ export default function OwnerTenantsPage() {
           setActivationInfo({
             email: created.email,
             token: created.activation_token,
+            path: created.activation_path || `/activate-tenant?token=${created.activation_token}`,
           });
         }
       }
@@ -135,6 +136,30 @@ export default function OwnerTenantsPage() {
     }
   }
 
+  async function handleIssueInvite(tenant) {
+    try {
+      const res = await apiClient.post(`/tenants/${tenant.id}/activation-invite`);
+      const data = unwrapData(res);
+      setActivationInfo({
+        email: data.email,
+        token: data.activation_token,
+        path: data.activation_path,
+      });
+      showSuccess(`Activation link ready for ${data.email}`);
+    } catch (err) {
+      showError(extractApiError(err, "Failed to generate invite link").message);
+    }
+  }
+
+  function handleCopyInviteLink() {
+    if (!activationInfo?.path) return;
+    const fullUrl = `${window.location.origin}${activationInfo.path}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(fullUrl);
+      showSuccess("Activation link copied to clipboard");
+    }
+  }
+
   return (
     <div>
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -145,10 +170,27 @@ export default function OwnerTenantsPage() {
       </div>
 
       {activationInfo ? (
-        <div className="alert alert-info">
-          <strong>Tenant Activation Generated</strong> for {activationInfo.email}: share token{" "}
-          <code>{activationInfo.token}</code> so the tenant can activate their account on{" "}
-          <code>/activate-tenant</code>.
+        <div className="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <strong>Tenant Activation Link Ready</strong> for {activationInfo.email}. Share this
+            direct setup link so the tenant can set a password and sign in:
+            <div className="mt-1">
+              <code>
+                {activationInfo.path
+                  ? `${window.location.origin}${activationInfo.path}`
+                  : activationInfo.token}
+              </code>
+            </div>
+          </div>
+          {activationInfo.path ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-primary"
+              onClick={handleCopyInviteLink}
+            >
+              Copy Invite Link
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -315,7 +357,7 @@ export default function OwnerTenantsPage() {
             key: "actions",
             label: "Actions",
             render: (r) => (
-              <div className="d-flex gap-1">
+              <div className="d-flex flex-wrap gap-1">
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-primary"
@@ -330,6 +372,15 @@ export default function OwnerTenantsPage() {
                 >
                   Stay History
                 </button>
+                {r.activation_required ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-warning"
+                    onClick={() => handleIssueInvite(r)}
+                  >
+                    Invite Link
+                  </button>
+                ) : null}
               </div>
             ),
           },

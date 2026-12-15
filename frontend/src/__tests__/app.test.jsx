@@ -994,4 +994,215 @@ describe("PG Connect Frontend (Phase 6)", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("allows tenant registration and login with email and password without requesting an access token", async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(apiClient, "post").mockImplementation(async (url, body) => {
+      if (url === "/auth/register-tenant") {
+        expect(body.email).toBe("newtenant@example.com");
+        return {
+          data: {
+            success: true,
+            data: {
+              access_token: "tenant-reg-token",
+              token_type: "bearer",
+              expires_in: 900,
+              user: {
+                id: "u-ten-1",
+                email: "newtenant@example.com",
+                full_name: "Kiran Tenant",
+                role: "TENANT",
+                status: "ACTIVE",
+                tenant_id: null,
+              },
+            },
+          },
+        };
+      }
+      if (url === "/auth/login") {
+        return {
+          data: {
+            success: true,
+            data: {
+              access_token: "tenant-login-token",
+              token_type: "bearer",
+              expires_in: 900,
+              user: {
+                id: "u-ten-2",
+                email: "active.tenant@example.com",
+                full_name: "Active Tenant",
+                role: "TENANT",
+                status: "ACTIVE",
+                tenant_id: "t-22",
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/session") {
+        return { data: { success: true, data: { has_session: false } } };
+      }
+      if (url === "/dashboard/tenant") {
+        return {
+          data: {
+            success: true,
+            data: { current_stay: null, next_due_invoice: null, recent_payments: [] },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    // Anonymous mount calls /auth/session instead of triggering a 401 /auth/refresh.
+    renderApp("/register", { skipBootstrap: false });
+    expect(await screen.findByRole("heading", { name: /Create Tenant Account/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Token/i)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Full Name/i), "Kiran Tenant");
+    await user.type(screen.getByLabelText(/Email Address/i), "newtenant@example.com");
+    await user.type(screen.getByLabelText(/Password/i), "TenantPass123!");
+    await user.click(screen.getByRole("button", { name: /Create Tenant Account/i }));
+
+    expect(await screen.findByRole("heading", { name: /Tenant Dashboard/i })).toBeInTheDocument();
+    expect(getAccessToken()).toBe("tenant-reg-token");
+
+    // Standard tenant login uses email and password only.
+    setAccessToken(null);
+    renderApp("/login", { skipBootstrap: true });
+    await user.type(screen.getByLabelText(/Email Address/i), "active.tenant@example.com");
+    await user.type(screen.getByLabelText(/Password/i), "TenantPass123!");
+    await user.click(screen.getByRole("button", { name: /Sign In/i }));
+    expect(await screen.findByText(/Room \/ Bed|No active stay assigned yet/i)).toBeInTheDocument();
+  });
+
+  it("displays property map pin, calculates directions via OSRM, and toggles Explore Map View", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (reqUrl) => {
+      if (String(reqUrl).includes("nominatim.openstreetmap.org")) {
+        return {
+          ok: true,
+          json: async () => [{ lat: "12.9716", lon: "77.5946" }],
+        };
+      }
+      if (String(reqUrl).includes("router.project-osrm.org")) {
+        return {
+          ok: true,
+          json: async () => ({
+            routes: [
+              {
+                distance: 5400,
+                duration: 960,
+                geometry: {
+                  coordinates: [
+                    [77.5946, 12.9716],
+                    [77.6245, 12.9352],
+                  ],
+                },
+                legs: [{ steps: [{ name: "100 Feet Road" }, { name: "Koramangala Main" }] }],
+              },
+            ],
+          }),
+        };
+      }
+      throw new Error(`Unexpected fetch ${reqUrl}`);
+    });
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/public/properties") {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: "p-map-1",
+                slug: "oak-koramangala",
+                name: "Oak Koramangala PG",
+                property_type: "CO_LIVING",
+                city: "Bengaluru",
+                locality: "Koramangala",
+                state: "Karnataka",
+                pincode: "560034",
+                latitude: "12.935200",
+                longitude: "77.624500",
+                min_monthly_rent: "9500.00",
+                max_monthly_rent: "12000.00",
+                available_beds: 3,
+                total_beds: 8,
+                sharing_types: ["DOUBLE"],
+                food_availability: "INCLUDED",
+                food_monthly_charge: "0.00",
+                amenities: [],
+              },
+            ],
+            meta: { page: 1, page_size: 9, total_items: 1, total_pages: 1 },
+          },
+        };
+      }
+      if (url === "/public/properties/oak-koramangala") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "p-map-1",
+              slug: "oak-koramangala",
+              name: "Oak Koramangala PG",
+              property_type: "CO_LIVING",
+              description: "Quiet stay",
+              address_line1: "12th Main",
+              locality: "Koramangala",
+              city: "Bengaluru",
+              state: "Karnataka",
+              pincode: "560034",
+              latitude: "12.935200",
+              longitude: "77.624500",
+              min_monthly_rent: "9500.00",
+              max_monthly_rent: "12000.00",
+              available_beds: 3,
+              total_beds: 8,
+              food_availability: "INCLUDED",
+              food_monthly_charge: "0.00",
+              house_rules: [],
+              images: [],
+              amenities: [],
+              sharing_options: [],
+              query_move_in_date: "2026-12-15",
+              query_end_date: null,
+            },
+          },
+        };
+      }
+      if (url === "/public/properties/oak-koramangala/food-menu") {
+        return {
+          data: {
+            success: true,
+            data: { is_published: false, items: [] },
+          },
+        };
+      }
+      return { data: { success: true, data: [] } };
+    });
+
+    renderApp("/pgs/oak-koramangala");
+    expect(await screen.findByRole("heading", { name: /Location Map & Directions/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /OpenStreetMap Directions/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Google Maps Directions/i })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Starting Location/i), "MG Road, Bengaluru");
+    await user.click(screen.getByRole("button", { name: /Get Directions/i }));
+
+    expect(await screen.findByText(/5\.4 km \(16 min by car\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Route via: 100 Feet Road -> Koramangala Main/i)).toBeInTheDocument();
+
+    renderApp("/pgs");
+    expect(await screen.findByText("Oak Koramangala PG")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Map View/i }));
+    expect(screen.getByLabelText(/Matching PG Locations/i)).toBeInTheDocument();
+
+    fetchMock.mockRestore();
+  });
 });

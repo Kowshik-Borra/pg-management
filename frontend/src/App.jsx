@@ -9,7 +9,7 @@ import {
   ActivateTenantPage,
   ForgotPasswordPage,
   LoginPage,
-  RegisterOwnerPage,
+  RegisterPage,
   ResetPasswordPage,
 } from "./pages/auth/AuthPages";
 import HomePage from "./pages/public/HomePage";
@@ -73,7 +73,7 @@ const ROUTE_TITLES = [
   { exact: "/pgs", title: "Explore PGs | PG Connect" },
   { exact: "/", title: "PG Connect | Find Paying Guest Accommodation" },
   { exact: "/login", title: "Sign In | PG Connect" },
-  { exact: "/register", title: "Owner Registration | PG Connect" },
+  { exact: "/register", title: "Create Account | PG Connect" },
   { exact: "/forgot-password", title: "Forgot Password | PG Connect" },
   { exact: "/reset-password", title: "Reset Password | PG Connect" },
   { exact: "/activate-tenant", title: "Activate Tenant Account | PG Connect" },
@@ -115,7 +115,7 @@ export default function App() {
 
         {/* Public Auth & Legal Routes */}
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterOwnerPage />} />
+        <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/activate-tenant" element={<ActivateTenantPage />} />

@@ -79,7 +79,7 @@ export default function PublicLayout({ children }) {
                       Sign In
                     </Link>
                     <Link
-                      to="/register"
+                      to="/register?role=owner"
                       className="btn btn-primary btn-sm"
                       onClick={() => setNavOpen(false)}
                     >
@@ -113,7 +113,7 @@ export default function PublicLayout({ children }) {
               <Link to="/login" className="text-decoration-none text-secondary">
                 Sign In
               </Link>
-              <Link to="/register" className="text-decoration-none text-secondary">
+              <Link to="/register?role=owner" className="text-decoration-none text-secondary">
                 Owner Registration
               </Link>
               <Link to="/privacy" className="text-decoration-none text-secondary">

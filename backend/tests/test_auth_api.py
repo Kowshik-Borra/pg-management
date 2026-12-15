@@ -346,3 +346,111 @@ def test_login_and_password_reset_rate_limiting(
         assert f.status_code == 200
     f3 = client.post("/api/v1/auth/forgot-password", json={"email": "x@example.com"})
     assert f3.status_code == 429
+
+
+def test_tenant_self_registration_session_check_and_activation_invite_isolation(
+    client: TestClient,
+    db_super_session: Session,
+) -> None:
+    from tests.conftest import seed_owner_hierarchy
+
+    # Anonymous session probe returns 200 has_session=False without raising 401 noise.
+    sess_anon = client.get("/api/v1/auth/session")
+    assert sess_anon.status_code == 200
+    assert sess_anon.json()["data"]["has_session"] is False
+
+    # Tenant registers directly with email and password, receives tokens, and logs in seamlessly.
+    reg_res = client.post(
+        "/api/v1/auth/register-tenant",
+        json={
+            "email": "Direct.Tenant@Example.com",
+            "password": "TenantPassword123!",
+            "full_name": "Direct Tenant",
+            "phone": "+919876540001",
+        },
+    )
+    assert reg_res.status_code == 201
+    reg_data = reg_res.json()["data"]
+    assert reg_data["user"]["role"] == "TENANT"
+    assert reg_data["user"]["status"] == "ACTIVE"
+    assert reg_data["user"]["email"] == "direct.tenant@example.com"
+    assert "pgc_refresh_token" in reg_res.cookies
+
+    sess_logged_in = client.get("/api/v1/auth/session")
+    assert sess_logged_in.status_code == 200
+    assert sess_logged_in.json()["data"]["has_session"] is True
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "direct.tenant@example.com", "password": "TenantPassword123!"},
+    )
+    assert login_res.status_code == 200
+    access_tok = login_res.json()["data"]["access_token"]
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {access_tok}"},
+    ).status_code == 200
+
+    # Owner A creates an invited PENDING tenant; public /register-tenant cannot hijack that invite.
+    owner_a = seed_owner_hierarchy(db_super_session, email_prefix="inv_a", slug="inv-a")
+    owner_b = seed_owner_hierarchy(db_super_session, email_prefix="inv_b", slug="inv-b")
+    tok_a, _ = create_access_token(
+        user_id=owner_a["owner_user_id"], role="PG_OWNER", owner_id=owner_a["owner_id"]
+    )
+    tok_b, _ = create_access_token(
+        user_id=owner_b["owner_user_id"], role="PG_OWNER", owner_id=owner_b["owner_id"]
+    )
+
+    create_t = client.post(
+        "/api/v1/tenants",
+        headers={"Authorization": f"Bearer {tok_a}"},
+        json={
+            "full_name": "Invited Tenant",
+            "email": "invited.tenant@example.com",
+            "phone": "+919876540099",
+        },
+    )
+    assert create_t.status_code == 201
+    created_tenant = create_t.json()["data"]
+    assert created_tenant["activation_required"] is True
+    assert created_tenant["activation_path"].startswith("/activate-tenant?token=")
+
+    hijack = client.post(
+        "/api/v1/auth/register-tenant",
+        json={
+            "email": "invited.tenant@example.com",
+            "password": "AttackerPassword123!",
+            "full_name": "Hijacker",
+        },
+    )
+    assert hijack.status_code == 409
+    assert hijack.json()["error_code"] == "TENANT_INVITE_PENDING"
+
+    # Cross-owner invite re-issue returns 404; Owner A gets a valid fresh link.
+    cross_inv = client.post(
+        f"/api/v1/tenants/{created_tenant['id']}/activation-invite",
+        headers={"Authorization": f"Bearer {tok_b}"},
+    )
+    assert cross_inv.status_code == 404
+
+    reissue = client.post(
+        f"/api/v1/tenants/{created_tenant['id']}/activation-invite",
+        headers={"Authorization": f"Bearer {tok_a}"},
+    )
+    assert reissue.status_code == 200
+    assert reissue.json()["data"]["activation_token"]
+    assert "/activate-tenant?token=" in reissue.json()["data"]["activation_path"]
+
+    # Invited tenant activates using token and then logs in normally via email + password.
+    act_res = client.post(
+        "/api/v1/auth/tenant/activate",
+        json={
+            "token": reissue.json()["data"]["activation_token"],
+            "password": "InvitedUserPass123!",
+        },
+    )
+    assert act_res.status_code == 200
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"email": "invited.tenant@example.com", "password": "InvitedUserPass123!"},
+    ).status_code == 200

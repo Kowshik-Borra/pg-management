@@ -57,8 +57,16 @@ class TenantOut(BaseModel):
     status: str
     activation_required: bool = False
     activation_token: str | None = None
+    activation_path: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class TenantActivationInviteOut(BaseModel):
+    tenant_id: uuid.UUID
+    email: str
+    activation_token: str | None = None
+    activation_path: str | None = None
 
 
 class StaySummaryOut(BaseModel):

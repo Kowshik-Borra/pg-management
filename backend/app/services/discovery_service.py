@@ -188,6 +188,8 @@ class PublicDiscoveryService:
                     primary_image_url=primary_img,
                     min_monthly_rent=min(min_rents) if min_rents else None,
                     max_monthly_rent=max(max_rents) if max_rents else None,
+                    latitude=prop.latitude,
+                    longitude=prop.longitude,
                     available_beds=avail_beds,
                     total_beds=total_beds,
                     sharing_types=[s["room_type"] for s in sharing],

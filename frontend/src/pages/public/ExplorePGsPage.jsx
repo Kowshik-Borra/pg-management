@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { apiClient, unwrapEnvelope } from "../../api/client";
 import EmptyState from "../../components/EmptyState";
 import PropertyCard from "../../components/PropertyCard";
+import PropertyMap from "../../components/PropertyMap";
 import PublicLayout from "../../components/PublicLayout";
 import SkeletonCard from "../../components/SkeletonCard";
 import { extractApiError } from "../../utils/formatters";
@@ -40,6 +41,7 @@ export default function ExplorePGsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [viewMode, setViewMode] = useState("list");
 
   const loadListings = useCallback(async () => {
     setLoading(true);
@@ -339,11 +341,31 @@ export default function ExplorePGsPage() {
             {error ? <div className="alert alert-danger">{error}</div> : null}
 
             {!loading && meta ? (
-              <div className="d-flex justify-content-between align-items-center mb-3 small text-muted">
-                <span>{meta.total_items} matching PG property(ies)</span>
-                {filters.move_in_date ? (
-                  <span>Availability checked for move-in on {filters.move_in_date}</span>
-                ) : null}
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 small text-muted">
+                <div>
+                  <span>{meta.total_items} matching PG property(ies)</span>
+                  {filters.move_in_date ? (
+                    <span className="ms-2">
+                      (Availability for move-in on {filters.move_in_date})
+                    </span>
+                  ) : null}
+                </div>
+                <div className="btn-group btn-group-sm" role="group" aria-label="Results view mode">
+                  <button
+                    type="button"
+                    className={`btn ${viewMode === "list" ? "btn-primary" : "btn-outline-secondary"}`}
+                    onClick={() => setViewMode("list")}
+                  >
+                    List View
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${viewMode === "map" ? "btn-primary" : "btn-outline-secondary"}`}
+                    onClick={() => setViewMode("map")}
+                  >
+                    Map View
+                  </button>
+                </div>
               </div>
             ) : null}
 
@@ -365,6 +387,35 @@ export default function ExplorePGsPage() {
                   </button>
                 }
               />
+            ) : viewMode === "map" ? (
+              <div className="card pgc-card p-3 mb-4">
+                {rows.some((p) => p.latitude !== null && p.longitude !== null) ? (
+                  <>
+                    <PropertyMap
+                      markers={rows}
+                      label="Matching PG Locations"
+                      height="440px"
+                    />
+                    <p className="small text-muted mt-2 mb-0">
+                      Click any pin to view live bed availability and full details.
+                    </p>
+                  </>
+                ) : (
+                  <EmptyState
+                    title="No map coordinates on these listings"
+                    description="Switch back to List View to inspect these properties, as their owners have not pinned coordinates yet."
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary btn-sm"
+                        onClick={() => setViewMode("list")}
+                      >
+                        Back to List View
+                      </button>
+                    }
+                  />
+                )}
+              </div>
             ) : (
               <>
                 <div className="row g-4">

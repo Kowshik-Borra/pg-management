@@ -22,6 +22,7 @@ from app.schemas.auth import (
     OwnerRegisterRequest,
     ResetPasswordRequest,
     TenantActivateRequest,
+    TenantRegisterRequest,
     TokenPairOut,
     UserOut,
 )
@@ -149,6 +150,53 @@ class AuthService:
             approval_status=profile.approval_status,
         )
 
+    def register_tenant(
+        self,
+        payload: TenantRegisterRequest,
+        *,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> TokenPairOut:
+        """Register an active tenant user account with email and password."""
+        existing = self.repo.get_user_by_email(payload.email)
+        if existing is not None:
+            if existing.role == "TENANT" and existing.status == "PENDING":
+                raise ConflictError(
+                    "Your email was pre-registered by a PG owner. Open the activation link from your owner to set your password.",
+                    error_code="TENANT_INVITE_PENDING",
+                )
+            raise ConflictError("An account with this email already exists", error_code="EMAIL_ALREADY_EXISTS")
+
+        user = self.repo.create_user(
+            email=payload.email,
+            password_hash=hash_password(payload.password),
+            full_name=payload.full_name,
+            phone=payload.phone.strip() if payload.phone else None,
+            role="TENANT",
+            status="ACTIVE",
+            is_active=True,
+            is_verified=True,
+        )
+        pair = self._issue_token_pair(
+            user=user,
+            owner_id=None,
+            tenant_id=None,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        self.repo.write_auth_audit_log(
+            owner_id=None,
+            actor_user_id=user.id,
+            actor_role="TENANT",
+            action="TENANT_REGISTERED",
+            entity_type="users",
+            entity_id=user.id,
+            new_values={"status": "ACTIVE"},
+            ip_address=ip_address,
+        )
+        self.db.commit()
+        return pair
+
     def login(
         self,
         payload: LoginRequest,
@@ -198,7 +246,12 @@ class AuthService:
                 ip_address=ip_address,
             )
             self.db.commit()
-            raise ForbiddenError("Account is pending approval", error_code="ACCOUNT_PENDING")
+            pending_msg = (
+                "Tenant account awaits activation. Open the activation link from your PG owner to set your password."
+                if user.role == "TENANT"
+                else "Account is pending approval"
+            )
+            raise ForbiddenError(pending_msg, error_code="ACCOUNT_PENDING")
 
         if user.status == "SUSPENDED" or not user.is_active:
             self.repo.write_auth_audit_log(

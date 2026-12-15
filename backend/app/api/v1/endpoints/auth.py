@@ -14,7 +14,9 @@ from app.schemas.auth import (
     OwnerRegisterRequest,
     RefreshTokenRequest,
     ResetPasswordRequest,
+    SessionStatusOut,
     TenantActivateRequest,
+    TenantRegisterRequest,
     TokenPairOut,
     UserOut,
 )
@@ -75,6 +77,39 @@ def register_owner(
     """Register a new PG_OWNER account (PENDING when admin approval is enabled)."""
     result = AuthService(db).register_owner(payload, ip_address=_client_ip(request))
     return ApiResponse(success=True, message="Owner registration submitted", data=result)
+
+
+@router.post(
+    "/register-tenant",
+    response_model=ApiResponse[TokenPairOut],
+    status_code=status.HTTP_201_CREATED,
+)
+def register_tenant(
+    payload: TenantRegisterRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> ApiResponse[TokenPairOut]:
+    """Register an active tenant user account with email and password."""
+    pair = AuthService(db).register_tenant(
+        payload,
+        ip_address=_client_ip(request),
+        user_agent=request.headers.get("User-Agent"),
+    )
+    _set_refresh_cookie(response, pair.refresh_token)
+    return ApiResponse(success=True, message="Tenant registration successful", data=pair)
+
+
+@router.get("/session", response_model=ApiResponse[SessionStatusOut])
+def check_session_cookie(
+    pgc_refresh_token: str | None = Cookie(default=None),
+) -> ApiResponse[SessionStatusOut]:
+    """Lightweight check indicating whether a refresh session cookie is present."""
+    return ApiResponse(
+        success=True,
+        message="Session status checked",
+        data=SessionStatusOut(has_session=bool(pgc_refresh_token)),
+    )
 
 
 @router.post(

@@ -14,6 +14,17 @@ class OwnerRegisterRequest(BaseModel):
     pincode: str | None = Field(default=None, max_length=15)
 
 
+class TenantRegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=20)
+
+
+class SessionStatusOut(BaseModel):
+    has_session: bool
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)

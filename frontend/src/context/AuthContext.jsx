@@ -40,6 +40,12 @@ export function AuthProvider({ children, skipBootstrap = false }) {
     try {
       let token = getAccessToken();
       if (!token) {
+        const sessionRes = await apiClient.get("/auth/session");
+        const sessionData = unwrapData(sessionRes);
+        if (!sessionData?.has_session) {
+          setUser(null);
+          return null;
+        }
         const refreshRes = await apiClient.post("/auth/refresh", {});
         const data = unwrapData(refreshRes);
         token = data?.access_token;
@@ -86,6 +92,14 @@ export function AuthProvider({ children, skipBootstrap = false }) {
     return unwrapData(res);
   }, []);
 
+  const registerTenant = useCallback(async (payload) => {
+    const res = await apiClient.post("/auth/register-tenant", payload);
+    const data = unwrapData(res);
+    setAccessToken(data.access_token);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
   const activateTenant = useCallback(async (payload) => {
     const res = await apiClient.post("/auth/tenant/activate", payload);
     const data = unwrapData(res);
@@ -120,6 +134,7 @@ export function AuthProvider({ children, skipBootstrap = false }) {
         isAuthenticated: Boolean(user),
         login,
         registerOwner,
+        registerTenant,
         activateTenant,
         refreshUser,
         logout,

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 import uuid
 
 from sqlalchemy.exc import IntegrityError
@@ -6,14 +7,20 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import AuthenticatedIdentity
 from app.core.config import get_settings
-from app.core.exceptions import ConflictError
+from app.core.exceptions import ConflictError, ValidationAppError
 from app.core.security import generate_opaque_token, hash_password, hash_token
 from app.models.auth import User
 from app.models.property import Bed, PGProperty, Room
 from app.models.tenant import BedAllocation, Tenant
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.tenants_repository import TenantRepository
-from app.schemas.tenants import StaySummaryOut, TenantCreate, TenantOut, TenantUpdate
+from app.schemas.tenants import (
+    StaySummaryOut,
+    TenantActivationInviteOut,
+    TenantCreate,
+    TenantOut,
+    TenantUpdate,
+)
 from app.services.audit_service import AuditService
 from app.services.isolation import require_owner_context, require_tenant_context
 
@@ -55,6 +62,11 @@ class TenantService:
         activation_required: bool = False,
         activation_token: str | None = None,
     ) -> TenantOut:
+        activation_path = (
+            f"/activate-tenant?token={quote(activation_token)}&email={quote(tenant.email)}"
+            if activation_token and tenant.email
+            else None
+        )
         return TenantOut(
             id=tenant.id,
             owner_id=tenant.owner_id,
@@ -73,6 +85,7 @@ class TenantService:
             status=tenant.status,
             activation_required=activation_required,
             activation_token=activation_token,
+            activation_path=activation_path,
             created_at=tenant.created_at,
             updated_at=tenant.updated_at,
         )
@@ -180,6 +193,14 @@ class TenantService:
             activation_token=activation_token_raw,
         )
 
+    def _is_activation_required(self, tenant: Tenant) -> bool:
+        if not tenant.email:
+            return False
+        if tenant.user_id is None:
+            return True
+        user = self.auth_repo.get_user_by_id(tenant.user_id)
+        return user is None or user.status == "PENDING"
+
     def list_tenants(
         self,
         *,
@@ -190,12 +211,95 @@ class TenantService:
     ) -> tuple[list[TenantOut], int]:
         ctx = require_owner_context(self.identity)
         items, total = self.repo.list_tenants(ctx.owner_id, offset=offset, limit=limit, q=q, status=status)
-        return [self._to_tenant_out(t) for t in items], total
+        return [
+            self._to_tenant_out(t, activation_required=self._is_activation_required(t))
+            for t in items
+        ], total
 
     def get_tenant(self, tenant_id: uuid.UUID) -> TenantOut:
         ctx = require_owner_context(self.identity)
         tenant = self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
-        return self._to_tenant_out(tenant)
+        return self._to_tenant_out(
+            tenant, activation_required=self._is_activation_required(tenant)
+        )
+
+    def issue_activation_invite(
+        self, tenant_id: uuid.UUID, *, ip_address: str | None = None
+    ) -> TenantActivationInviteOut:
+        """Issue or refresh a single-use activation invite link for a pending tenant profile."""
+        ctx = require_owner_context(self.identity)
+        tenant = self.repo.get_for_owner_or_404(tenant_id, ctx.owner_id, resource_name="Tenant")
+        if not tenant.email:
+            raise ValidationAppError(
+                "Tenant email is required before generating an activation invite",
+                error_code="EMAIL_REQUIRED",
+            )
+        email_norm = tenant.email.strip().lower()
+        linked_user: User | None = (
+            self.auth_repo.get_user_by_id(tenant.user_id) if tenant.user_id else None
+        )
+        if linked_user is None:
+            existing_user = self.auth_repo.get_user_by_email(email_norm)
+            if existing_user is not None:
+                if existing_user.role != "TENANT":
+                    raise ConflictError(
+                        "Email already belongs to a non-tenant account",
+                        error_code="EMAIL_ROLE_CONFLICT",
+                    )
+                linked_user = existing_user
+            else:
+                linked_user = self.auth_repo.create_user(
+                    email=email_norm,
+                    password_hash=hash_password(generate_opaque_token()),
+                    full_name=tenant.full_name,
+                    phone=tenant.phone,
+                    role="TENANT",
+                    status="PENDING",
+                    is_active=False,
+                    is_verified=False,
+                )
+            tenant.user_id = linked_user.id
+
+        if linked_user.status == "ACTIVE" and linked_user.is_active:
+            raise ConflictError(
+                "Tenant account is already active and can sign in directly with email and password",
+                error_code="TENANT_ALREADY_ACTIVATED",
+            )
+        if linked_user.status == "SUSPENDED":
+            raise ConflictError("Tenant user account is suspended", error_code="ACCOUNT_SUSPENDED")
+
+        raw_tok = generate_opaque_token()
+        self.auth_repo.create_password_reset_token(
+            user_id=linked_user.id,
+            tenant_id=tenant.id,
+            purpose="TENANT_ACTIVATION",
+            token_hash=hash_token(raw_tok),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=72),
+        )
+        self.audit.record(
+            owner_id=ctx.owner_id,
+            actor_user_id=ctx.user_id,
+            actor_role=self.identity.role,
+            action="TENANT_ACTIVATION_INVITE_ISSUED",
+            entity_type="tenants",
+            entity_id=tenant.id,
+            new_values={"email": email_norm},
+            ip_address=ip_address,
+        )
+        self.db.commit()
+
+        token_out = raw_tok if self.settings.app_env != "production" else None
+        path_out = (
+            f"/activate-tenant?token={quote(raw_tok)}&email={quote(email_norm)}"
+            if token_out
+            else None
+        )
+        return TenantActivationInviteOut(
+            tenant_id=tenant.id,
+            email=email_norm,
+            activation_token=token_out,
+            activation_path=path_out,
+        )
 
     def update_tenant(self, tenant_id: uuid.UUID, payload: TenantUpdate) -> TenantOut:
         ctx = require_owner_context(self.identity)

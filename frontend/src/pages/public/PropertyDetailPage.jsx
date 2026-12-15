@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiClient, unwrapData } from "../../api/client";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import EnquiryForm from "../../components/EnquiryForm";
-import PropertyMap from "../../components/PropertyMap";
+import PropertyDirections from "../../components/PropertyDirections";
 import PublicLayout from "../../components/PublicLayout";
 import WeeklyMenuGrid from "../../components/WeeklyMenuGrid";
 import { extractApiError, formatDate, formatINR } from "../../utils/formatters";
@@ -318,16 +318,22 @@ export default function PropertyDetailPage() {
                   )}
                 </div>
 
-                {/* Map */}
-                <div className="card pgc-card p-4">
-                  <h2 className="h5 fw-bold mb-3">Location Map</h2>
-                  <PropertyMap
-                    latitude={detail.latitude}
-                    longitude={detail.longitude}
-                    label={detail.name}
-                    height="280px"
-                  />
-                </div>
+                {/* Map & Directions */}
+                <PropertyDirections
+                  name={detail.name}
+                  latitude={detail.latitude}
+                  longitude={detail.longitude}
+                  fullAddress={[
+                    detail.address_line1,
+                    detail.address_line2,
+                    detail.locality,
+                    detail.city,
+                    detail.state,
+                    detail.pincode,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                />
               </div>
 
               {/* Right Column Summary */}

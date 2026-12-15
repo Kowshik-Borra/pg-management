@@ -75,10 +75,12 @@ export function LoginPage() {
       footer={
         <div className="d-flex flex-column gap-1">
           <span>
-            PG Owner? <Link to="/register">Register your PG business</Link>
+            New to PG Connect?{" "}
+            <Link to="/register?role=tenant">Create Tenant Account</Link> or{" "}
+            <Link to="/register?role=owner">Register PG Business</Link>
           </span>
           <span>
-            Tenant invited by your owner? <Link to="/activate-tenant">Activate Tenant Account</Link>
+            Invited by your PG owner? <Link to="/activate-tenant">Activate Invited Account</Link>
           </span>
         </div>
       }
@@ -122,7 +124,148 @@ export function LoginPage() {
   );
 }
 
-export function RegisterOwnerPage() {
+export function RegisterTenantForm() {
+  const { registerTenant } = useAuth();
+  const { showSuccess } = useToast();
+  const navigate = useNavigate();
+
+  const [form, setForm] = useState({
+    full_name: "",
+    email: "",
+    phone: "",
+    password: "",
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError("");
+    setFieldErrors({});
+    setSubmitting(true);
+    try {
+      const user = await registerTenant({
+        full_name: form.full_name.trim(),
+        email: form.email.trim(),
+        phone: form.phone.trim() || null,
+        password: form.password,
+      });
+      showSuccess(`Welcome, ${user.full_name}`);
+      navigate(defaultRouteForRole(user.role), { replace: true });
+    } catch (err) {
+      const parsed = extractApiError(err, "Registration failed");
+      setError(parsed.message);
+      setFieldErrors(parsed.fieldErrors);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <>
+      {error ? (
+        <div className="alert alert-danger py-2 small" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      <form onSubmit={handleSubmit} noValidate>
+        <FormField
+          name="full_name"
+          label="Full Name"
+          required
+          value={form.full_name}
+          error={fieldErrors.full_name}
+          onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))}
+        />
+        <FormField
+          name="email"
+          label="Email Address"
+          type="email"
+          required
+          value={form.email}
+          error={fieldErrors.email}
+          onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+        />
+        <FormField
+          name="phone"
+          label="Phone Number (optional)"
+          value={form.phone}
+          error={fieldErrors.phone}
+          onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+        />
+        <FormField
+          name="password"
+          label="Password"
+          type="password"
+          required
+          value={form.password}
+          error={fieldErrors.password}
+          helpText="Minimum 8 characters"
+          onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+        />
+        <button type="submit" className="btn btn-primary w-100" disabled={submitting}>
+          {submitting ? "Creating account..." : "Create Tenant Account"}
+        </button>
+      </form>
+    </>
+  );
+}
+
+export function RegisterPage() {
+  const [params, setParams] = useSearchParams();
+  const { user, role } = useAuth();
+  const initialMode = params.get("role") === "owner" ? "owner" : "tenant";
+  const [mode, setMode] = useState(initialMode);
+
+  if (user) {
+    return <Navigate to={defaultRouteForRole(role)} replace />;
+  }
+
+  function switchMode(nextMode) {
+    setMode(nextMode);
+    setParams({ role: nextMode }, { replace: true });
+  }
+
+  if (mode === "owner") {
+    return <RegisterOwnerPage onSwitchToTenant={() => switchMode("tenant")} />;
+  }
+
+  return (
+    <AuthCard
+      title="Create Tenant Account"
+      subtitle="Sign up with email and password to access your tenant portal"
+      footer={
+        <span>
+          Already have an account? <Link to="/login">Sign In</Link>
+        </span>
+      }
+    >
+      <div className="btn-group w-100 mb-3" role="group" aria-label="Account type">
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          aria-pressed="true"
+          onClick={() => switchMode("tenant")}
+        >
+          Tenant Account
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline-secondary btn-sm"
+          aria-pressed="false"
+          onClick={() => switchMode("owner")}
+        >
+          PG Owner Business
+        </button>
+      </div>
+      <RegisterTenantForm />
+    </AuthCard>
+  );
+}
+
+export function RegisterOwnerPage({ onSwitchToTenant = null } = {}) {
   const { registerOwner } = useAuth();
   const { showSuccess } = useToast();
 
@@ -190,6 +333,21 @@ export function RegisterOwnerPage() {
         </span>
       }
     >
+      {onSwitchToTenant ? (
+        <div className="btn-group w-100 mb-3" role="group" aria-label="Account type">
+          <button
+            type="button"
+            className="btn btn-outline-secondary btn-sm"
+            aria-pressed="false"
+            onClick={onSwitchToTenant}
+          >
+            Tenant Account
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" aria-pressed="true">
+            PG Owner Business
+          </button>
+        </div>
+      ) : null}
       {error ? (
         <div className="alert alert-danger py-2 small" role="alert">
           {error}
@@ -385,9 +543,11 @@ export function ActivateTenantPage() {
   const { showSuccess } = useToast();
   const navigate = useNavigate();
 
+  const tokenFromUrl = params.get("token") || "";
+  const emailFromUrl = params.get("email") || "";
   const [form, setForm] = useState({
-    token: params.get("token") || "",
-    email: params.get("email") || "",
+    token: tokenFromUrl,
+    email: emailFromUrl,
     full_name: "",
     password: "",
   });
@@ -421,27 +581,46 @@ export function ActivateTenantPage() {
   return (
     <AuthCard
       title="Activate Tenant Account"
-      subtitle="Complete your PG Connect tenant setup"
-      footer={<Link to="/login">Back to Sign In</Link>}
+      subtitle={
+        tokenFromUrl
+          ? "Set a password for your invited PG Connect account"
+          : "Use the invitation link or token provided by your PG owner"
+      }
+      footer={
+        <div className="d-flex flex-column gap-1">
+          <Link to="/login">Back to Sign In</Link>
+          <Link to="/register?role=tenant">New tenant without an owner invite? Create Account</Link>
+        </div>
+      }
     >
       {error ? <div className="alert alert-danger small">{error}</div> : null}
+      {tokenFromUrl ? (
+        <div className="alert alert-light border small mb-3">
+          Invitation verified{emailFromUrl ? ` for ${emailFromUrl}` : ""}. Choose a password below
+          to finish activating your account.
+        </div>
+      ) : null}
       <form onSubmit={handleSubmit}>
-        <FormField
-          name="token"
-          label="Activation Token"
-          required
-          value={form.token}
-          error={fieldErrors.token}
-          onChange={(e) => setForm((f) => ({ ...f, token: e.target.value }))}
-        />
-        <FormField
-          name="email"
-          label="Email (optional if encoded)"
-          type="email"
-          value={form.email}
-          error={fieldErrors.email}
-          onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-        />
+        {!tokenFromUrl ? (
+          <FormField
+            name="token"
+            label="Invitation Token"
+            required
+            value={form.token}
+            error={fieldErrors.token}
+            onChange={(e) => setForm((f) => ({ ...f, token: e.target.value }))}
+          />
+        ) : null}
+        {!emailFromUrl ? (
+          <FormField
+            name="email"
+            label="Email (optional if encoded)"
+            type="email"
+            value={form.email}
+            error={fieldErrors.email}
+            onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+          />
+        ) : null}
         <FormField
           name="full_name"
           label="Full Name (optional)"
@@ -456,6 +635,7 @@ export function ActivateTenantPage() {
           required
           value={form.password}
           error={fieldErrors.password}
+          helpText="Minimum 8 characters"
           onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
         />
         <button type="submit" className="btn btn-primary w-100" disabled={submitting}>

@@ -184,7 +184,7 @@ export default function HomePage() {
               title="No published PG listings yet"
               description="Properties appear here once an approved PG owner activates beds and publishes a listing."
               action={
-                <Link to="/register" className="btn btn-primary btn-sm">
+                <Link to="/register?role=owner" className="btn btn-primary btn-sm">
                   Register as a PG Owner
                 </Link>
               }
