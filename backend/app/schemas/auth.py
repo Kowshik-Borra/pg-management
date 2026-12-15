@@ -47,6 +47,14 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=16)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
 class TenantActivateRequest(BaseModel):
     token: str = Field(min_length=16)
     email: EmailStr | None = None
@@ -63,6 +71,7 @@ class UserOut(BaseModel):
     phone: str | None
     role: str
     status: str
+    is_verified: bool = False
     owner_id: uuid.UUID | None = None
     tenant_id: uuid.UUID | None = None
 

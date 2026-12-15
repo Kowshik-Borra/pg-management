@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { apiClient, unwrapData } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
 const ROLE_NAV_ITEMS = {
@@ -9,6 +10,7 @@ const ROLE_NAV_ITEMS = {
     { to: "/admin/properties", label: "Properties" },
     { to: "/admin/users", label: "Users" },
     { to: "/admin/audit-logs", label: "Audit Logs" },
+    { to: "/notifications", label: "Notifications" },
   ],
   PG_OWNER: [
     { to: "/owner/dashboard", label: "Dashboard" },
@@ -23,19 +25,25 @@ const ROLE_NAV_ITEMS = {
     { to: "/owner/rent", label: "Rent & Payments" },
     { to: "/owner/deposits", label: "Deposits" },
     { to: "/owner/expenses", label: "Expenses" },
+    { to: "/owner/complaints", label: "Complaints" },
     { to: "/owner/reports", label: "Reports" },
+    { to: "/notifications", label: "Notifications" },
     { to: "/owner/profile", label: "Settings / Profile" },
   ],
   TENANT: [
     { to: "/tenant/dashboard", label: "Dashboard" },
+    { to: "/pgs", label: "Find a PG" },
+    { to: "/tenant/enquiries", label: "My Enquiries" },
     { to: "/tenant/accommodation", label: "My Accommodation" },
     { to: "/tenant/active-stay", label: "Active Stay" },
     { to: "/tenant/rent", label: "Rent & Receipts" },
+    { to: "/tenant/complaints", label: "Complaints" },
+    { to: "/notifications", label: "Notifications" },
     { to: "/tenant/profile", label: "Profile" },
   ],
 };
 
-function SidebarNav({ items, onNavigate }) {
+function SidebarNav({ items, unreadCount, onNavigate }) {
   return (
     <nav aria-label="Primary navigation" className="nav flex-column gap-1">
       {items.map((item) => (
@@ -43,9 +51,12 @@ function SidebarNav({ items, onNavigate }) {
           key={item.to}
           to={item.to}
           onClick={onNavigate}
-          className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+          className={({ isActive }) => `nav-link d-flex align-items-center justify-content-between ${isActive ? "active" : ""}`}
         >
-          {item.label}
+          <span>{item.label}</span>
+          {item.to === "/notifications" && unreadCount > 0 ? (
+            <span className="pgc-badge text-bg-warning text-dark">{unreadCount}</span>
+          ) : null}
         </NavLink>
       ))}
     </nav>
@@ -56,6 +67,25 @@ export default function AppLayout() {
   const { user, role, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const loadUnread = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await apiClient.get("/notifications/unread-count");
+      const data = unwrapData(res);
+      setUnreadCount(Number(data?.unread_count || 0));
+    } catch {
+      // Non-blocking background count
+    }
+  }, [user]);
+
+  useEffect(() => {
+    loadUnread();
+    const handler = () => loadUnread();
+    window.addEventListener("pgc:notifications-updated", handler);
+    return () => window.removeEventListener("pgc:notifications-updated", handler);
+  }, [loadUnread]);
 
   const navItems = ROLE_NAV_ITEMS[role] || [];
 
@@ -80,7 +110,7 @@ export default function AppLayout() {
           <small className="text-secondary">{role?.replace(/_/g, " ")}</small>
         </div>
         <div className="flex-grow-1">
-          <SidebarNav items={navItems} />
+          <SidebarNav items={navItems} unreadCount={unreadCount} />
         </div>
         <div className="pt-3 border-top border-secondary small text-secondary">
           <div className="text-white fw-medium text-truncate">{user?.full_name}</div>
@@ -112,7 +142,7 @@ export default function AppLayout() {
               />
             </div>
             <div className="offcanvas-body">
-              <SidebarNav items={navItems} onNavigate={() => setMobileMenuOpen(false)} />
+              <SidebarNav items={navItems} unreadCount={unreadCount} onNavigate={() => setMobileMenuOpen(false)} />
             </div>
           </div>
         </>

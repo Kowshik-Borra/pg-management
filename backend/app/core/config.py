@@ -38,6 +38,19 @@ class Settings(BaseSettings):
     login_rate_limit_per_minute: int = Field(default=10, ge=1)
     password_reset_rate_limit_per_minute: int = Field(default=5, ge=1)
     enquiry_rate_limit_per_minute: int = Field(default=5, ge=1)
+    email_rate_limit_per_minute: int = Field(default=5, ge=1)
+    redis_url: str | None = None
+
+    # Email Delivery
+    email_provider: str = "memory"  # memory | console | smtp
+    email_from: str = "no-reply@pgconnect.local"
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool = True
+    frontend_base_url: str = "http://localhost:5173"
+    email_verification_expire_hours: int = Field(default=24, ge=1)
 
     # Uploads
     upload_dir: str = "uploads"

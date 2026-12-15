@@ -25,6 +25,7 @@ class AuthenticatedIdentity:
     owner_id: uuid.UUID | None
     tenant_id: uuid.UUID | None
     user: User
+    tenant_ids: tuple[uuid.UUID, ...] = ()
 
 
 def get_current_user(
@@ -66,13 +67,18 @@ def get_current_user(
         set_rls_context(db, user_id=user.id, role="PG_OWNER", owner_id=owner_id)
     elif user.role == "TENANT":
         set_rls_context(db, user_id=user.id, role="TENANT")
-        tenant = repo.get_tenant_by_user_id(user.id)
-        tenant_id = tenant.id if tenant else None
+        tenant_ids_list = repo.list_tenant_ids_by_user_id(user.id)
+        tenant_ids = tuple(tenant_ids_list)
+        tenant_id = tenant_ids[0] if tenant_ids else None
         set_rls_context(db, user_id=user.id, role="TENANT", tenant_id=tenant_id)
     elif user.role == "SUPER_ADMIN":
+        tenant_ids = ()
         set_rls_context(db, user_id=user.id, role="SUPER_ADMIN")
     else:
         raise ForbiddenError("Unsupported account role", error_code="FORBIDDEN")
+
+    if user.role != "TENANT":
+        tenant_ids = ()
 
     return AuthenticatedIdentity(
         user_id=user.id,
@@ -80,7 +86,18 @@ def get_current_user(
         owner_id=owner_id,
         tenant_id=tenant_id,
         user=user,
+        tenant_ids=tenant_ids,
     )
+
+
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> AuthenticatedIdentity | None:
+    """Resolve authenticated identity if Bearer token is provided; return None for anonymous callers."""
+    if credentials is None:
+        return None
+    return get_current_user(credentials=credentials, db=db)
 
 
 def require_roles(*allowed_roles: str) -> Callable[[AuthenticatedIdentity], AuthenticatedIdentity]:

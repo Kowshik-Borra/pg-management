@@ -56,6 +56,15 @@ class RateLimitError(AppError):
         super().__init__(status_code=status.HTTP_429_TOO_MANY_REQUESTS, error_code=error_code, message=message)
 
 
+class EmailDeliveryError(AppError):
+    def __init__(
+        self,
+        message: str = "Unable to deliver email right now; please try again shortly",
+        error_code: str = "EMAIL_DELIVERY_FAILED",
+    ) -> None:
+        super().__init__(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, error_code=error_code, message=message)
+
+
 def _error_payload(*, message: str, error_code: str) -> dict[str, object]:
     return {
         "success": False,

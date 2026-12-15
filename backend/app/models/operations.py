@@ -144,6 +144,13 @@ class Notification(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "notifications"
     __table_args__ = (
         Index("ix_notifications_user_read", "user_id", "is_read", "created_at"),
+        Index(
+            "uq_notifications_user_event_key",
+            "user_id",
+            "event_key",
+            unique=True,
+            postgresql_where=text("event_key IS NOT NULL"),
+        ),
     )
 
     owner_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -158,6 +165,7 @@ class Notification(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    event_key: Mapped[str | None] = mapped_column(String(160))
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

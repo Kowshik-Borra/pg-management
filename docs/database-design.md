@@ -1,4 +1,4 @@
-# PG Connect – PostgreSQL Database Design & Operations Guide
+# PG Connect: PostgreSQL Database Design & Operations Guide
 
 ## 1. Overview
 PG Connect is a multi-tenant Paying Guest (PG) Management SaaS platform built on **PostgreSQL (16+ / 19)**, **SQLAlchemy 2.0**, **Alembic**, and **FastAPI**. All PG owners share one database and schema (`public`), with strict tenant isolation enforced at **two independent layers**:
@@ -72,7 +72,7 @@ erDiagram
 
 ---
 
-## 4. Table Catalog (32 Tables through Migration 0009)
+## 4. Table Catalog (32 Tables through Migration 0013)
 
 ### Authentication (Tables 1–4)
 | # | Table | Purpose | Key Constraints & Phase Updates |
@@ -80,7 +80,7 @@ erDiagram
 | 1 | `users` | Login identities (`SUPER_ADMIN`, `PG_OWNER`, `TENANT`) | `CHECK (role IN ...)`, `CHECK (status IN ('PENDING','ACTIVE','SUSPENDED'))` (0003), `UNIQUE INDEX` on `LOWER(email)` |
 | 2 | `owner_profiles` | Owner KYC & admin approval state | `UNIQUE (user_id)`, `CHECK (approval_status IN ...)` |
 | 3 | `refresh_tokens` | Hashed refresh token rotation/revocation | `UNIQUE (token_hash)`, `CHECK (expires_at > created_at)` |
-| 4 | `password_reset_tokens` | Single-use password reset & `TENANT_ACTIVATION` tokens | `UNIQUE (token_hash)`, `user_id` nullable & `tenant_id` + `purpose` added (`0003`) |
+| 4 | `password_reset_tokens` | Single-use `PASSWORD_RESET`, `TENANT_ACTIVATION`, and `EMAIL_VERIFICATION` tokens | `UNIQUE (token_hash)`, `user_id` nullable & `tenant_id` + `purpose` added (`0003`/`0012`) |
 
 ### Property Hierarchy (Tables 5–10)
 | # | Table | Purpose | Key Constraints & Phase Updates |
@@ -95,7 +95,7 @@ erDiagram
 ### Tenant & Allocation Lifecycle (Tables 11–13)
 | # | Table | Purpose | Key Constraints & Phase Updates |
 |---|---|---|---|
-| 11 | `tenants` | Owner-registered tenant profiles (`user_id` nullable) | Full `id_proof_number` dropped in `0005`; replaced by `id_proof_type`, `id_proof_last4` (`^[A-Za-z0-9]{4}$`), `id_proof_doc_ref`; `UNIQUE (owner_id, phone)`, `UNIQUE (owner_id, lower(email))` |
+| 11 | `tenants` | Owner-registered tenant profiles (`user_id` nullable) | Identity metadata (`id_proof_type`, `id_proof_last4`, `id_proof_doc_ref`); `UNIQUE (owner_id, phone)`, `UNIQUE (owner_id, lower(email))`, `UNIQUE (owner_id, user_id)` (`0011`) allowing one user across multiple owners |
 | 12 | `bookings` | Stay requests prior to allocation | Supports `PENDING`, `CONFIRMED`/`APPROVED`, `REJECTED`, `CANCELLED` (`0005`); composite FKs to property/tenant/room/bed |
 | 13 | `bed_allocations` | Reservations & active stays | `btree_gist` exclusion on `(bed_id, daterange(start_date, end_date, '[)')) WHERE status IN ('RESERVED', 'ACTIVE')`; supports `CLOSED`/`CHECKED_OUT` (`0005`); `fn_validate_allocation_booking()` & `end_date >= start_date` |
 
@@ -118,7 +118,7 @@ erDiagram
 | 23 | `complaints` | Tenant complaints linked to property & tenant | Composite FKs `(property_id, owner_id)`, `(tenant_id, owner_id)` |
 | 24 | `complaint_updates` | Status transition & comment history | Composite FK `(complaint_id, owner_id)` |
 | 25 | `announcements` | Property-wide notices | `CHECK (expires_at IS NULL OR expires_at > published_at)` |
-| 26 | `notifications` | User-targeted alerts | Indexed on `(user_id, is_read, created_at)` |
+| 26 | `notifications` | Persistent user-targeted alerts | Indexed on `(user_id, is_read, created_at)` + unique partial `(user_id, event_key)` idempotency (`0013`) + `fn_dispatch_notification()` |
 | 27 | `audit_logs` | Security & domain audit trail | `owner_id` nullable for platform auth events (`0003`); append-only (`UPDATE`/`DELETE` revoked from `pgconnect_app` + trigger) |
 
 ### Public Discovery, Food Menus & Booking Enquiries (Tables 28 to 32)
@@ -128,7 +128,7 @@ erDiagram
 | 29 | `property_amenities` | Searchable normalized property facilities | `UNIQUE (property_id, code)`, composite FK to `pg_properties`; `PUBLIC` SELECT when publicly listed |
 | 30 | `food_menus` | Weekly food menu header per property | `UNIQUE (property_id)`, composite FK to `pg_properties`; `PUBLIC` SELECT only when `is_published` + property publicly listed |
 | 31 | `food_menu_items` | Monday to Sunday meal slots (`BREAKFAST`, `LUNCH`, `SNACKS`, `DINNER`) | `UNIQUE (food_menu_id, day_of_week, meal_type)`, `day_of_week` 1 to 7, `diet_type` (`VEG`/`NON_VEG`/`VEG_AND_NON_VEG`) |
-| 32 | `booking_inquiries` | Non-allocating visitor booking enquiries (`NEW`, `CONTACTED`, `APPROVED`, `REJECTED`, `CONVERTED`) | Composite FK to `pg_properties`, optional FK to `bookings`; zero direct `PUBLIC` `SELECT` (submitted only via `fn_public_submit_booking_inquiry()`) |
+| 32 | `booking_inquiries` | Non-allocating visitor/user booking enquiries (`NEW`, `CONTACTED`, `APPROVED`, `REJECTED`, `CONVERTED`, `WITHDRAWN`) | Nullable `user_id` + expiring single-use claim token hash (`0010`), composite FK to `pg_properties`, optional FK to `bookings`, `fn_public_submit_booking_inquiry()`, `fn_claim_booking_inquiry()` |
 
 ---
 
@@ -144,6 +144,10 @@ Alembic revisions in `backend/alembic/versions/`:
 7. `0007_public_discovery_and_listings.py` (`0007_discovery_listings`): `property_listings`, `property_amenities`, `app_is_property_publicly_listed()`, `app_public_is_bed_available()`, and scoped `PUBLIC` RLS policies.
 8. `0008_food_menus.py`: `food_menus`, `food_menu_items`, and `PG_OWNER`/`TENANT`/`PUBLIC` RLS policies.
 9. `0009_booking_inquiries.py`: `booking_inquiries`, `PG_OWNER` isolation RLS, and `fn_public_submit_booking_inquiry()`.
+10. `0010_user_linked_inquiries.py`: Nullable `booking_inquiries.user_id`, guest claim token hash/expiry, `WITHDRAWN` status, and `fn_claim_booking_inquiry()`.
+11. `0011_tenant_owner_multi_relationship.py`: Replace global `uq_tenants_user_id` with `UNIQUE (owner_id, user_id)` and multi-tenant RLS (`app_user_owns_tenant()`).
+12. `0012_email_verification_tokens.py`: Allow `EMAIL_VERIFICATION` tokens in `password_reset_tokens`.
+13. `0013_notifications_and_complaints_rls.py`: Add `notifications.event_key` unique index, `fn_dispatch_notification()`, and `p_complaint_updates_tenant_insert` RLS policy.
 
 Run from `backend\` using the `.venv` tools:
 - **Apply all migrations**: `..\.venv\Scripts\alembic.exe upgrade head`
@@ -156,7 +160,7 @@ Run from `backend\` using the `.venv` tools:
 ## 6. Row-Level Security (RLS) & Connection Pooling
 
 - **Role separation**: `pgconnect_app` is `NOSUPERUSER NOBYPASSRLS`. Every owner/tenant-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
-- **Fail-closed context**: Session variables (`app.current_user_id`, `app.current_role`, `app.current_owner_id`, `app.current_tenant_id`) are applied per transaction via `set_config(..., is_local => true)` in [rls.py](file:///c:/Users/kowshik/OneDrive/Desktop/mainpg/backend/app/database/rls.py).
+- **Fail-closed context**: Session variables (`app.current_user_id`, `app.current_role`, `app.current_owner_id`, `app.current_tenant_id`) are applied per transaction via `set_config(..., is_local => true)` in [rls.py](../backend/app/database/rls.py).
 - **Transaction-local safety**: Because `is_local => true` resets automatically on `COMMIT` or `ROLLBACK`, pooled connections never retain tenant/owner context across requests.
 - **Note for SQLAlchemy services**: Never call `db.refresh(obj)` *after* `db.commit()` under `pgconnect_app`, because `set_config(..., is_local => true)` clears on commit (`expire_on_commit=False` preserves already-flushed attributes).
 

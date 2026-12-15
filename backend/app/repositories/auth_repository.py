@@ -77,7 +77,21 @@ class AuthRepository:
         return self.db.scalar(select(OwnerProfile).where(OwnerProfile.user_id == user_id))
 
     def get_tenant_by_user_id(self, user_id: uuid.UUID) -> Tenant | None:
-        return self.db.scalar(select(Tenant).where(Tenant.user_id == user_id))
+        return self.db.scalar(
+            select(Tenant)
+            .where(Tenant.user_id == user_id)
+            .order_by(Tenant.created_at.asc())
+            .limit(1)
+        )
+
+    def list_tenant_ids_by_user_id(self, user_id: uuid.UUID) -> list[uuid.UUID]:
+        return list(
+            self.db.scalars(
+                select(Tenant.id)
+                .where(Tenant.user_id == user_id)
+                .order_by(Tenant.created_at.asc())
+            ).all()
+        )
 
     def get_tenant_by_id(self, tenant_id: uuid.UUID) -> Tenant | None:
         return self.db.scalar(select(Tenant).where(Tenant.id == tenant_id))
@@ -108,8 +122,11 @@ class AuthRepository:
         self.db.flush()
         return rt
 
-    def get_refresh_token_by_hash(self, token_hash: str) -> RefreshToken | None:
-        return self.db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+    def get_refresh_token_by_hash(self, token_hash: str, *, for_update: bool = False) -> RefreshToken | None:
+        stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        if for_update:
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
 
     def revoke_all_user_refresh_tokens(self, user_id: uuid.UUID) -> None:
         self.db.execute(
@@ -137,6 +154,17 @@ class AuthRepository:
         self.db.add(token_row)
         self.db.flush()
         return token_row
+
+    def invalidate_unused_tokens(self, *, user_id: uuid.UUID, purpose: str) -> None:
+        self.db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user_id,
+                PasswordResetToken.purpose == purpose,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=datetime.now(timezone.utc))
+        )
 
     def get_password_reset_token_by_hash(self, token_hash: str, *, purpose: str) -> PasswordResetToken | None:
         return self.db.scalar(

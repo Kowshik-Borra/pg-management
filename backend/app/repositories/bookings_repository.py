@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date
 import uuid
 
@@ -37,11 +38,14 @@ class BookingRepository(OwnerScopedRepository[Booking]):
         )
         return items, total
 
-    def list_bookings_for_tenant(self, tenant_id: uuid.UUID) -> list[Booking]:
+    def list_bookings_for_tenant(self, tenant_id: uuid.UUID | Sequence[uuid.UUID]) -> list[Booking]:
+        tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+        if not tids:
+            return []
         return list(
             self.db.scalars(
                 select(Booking)
-                .where(Booking.tenant_id == tenant_id)
+                .where(Booking.tenant_id.in_(tids))
                 .order_by(Booking.created_at.desc())
             ).all()
         )

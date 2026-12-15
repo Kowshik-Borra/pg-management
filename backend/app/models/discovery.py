@@ -164,7 +164,7 @@ class BookingInquiry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="booking_inquiries_room_type",
         ),
         CheckConstraint(
-            "status IN ('NEW', 'CONTACTED', 'APPROVED', 'REJECTED', 'CONVERTED')",
+            "status IN ('NEW', 'CONTACTED', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'CONVERTED')",
             name="booking_inquiries_status",
         ),
         ForeignKeyConstraint(
@@ -175,10 +175,15 @@ class BookingInquiry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("ix_booking_inquiries_owner_status", "owner_id", "status", "created_at"),
         Index("ix_booking_inquiries_property_status", "property_id", "status"),
+        Index("ix_booking_inquiries_user_created", "user_id", "created_at"),
+        Index("ix_booking_inquiries_claim_token_hash", "claim_token_hash"),
     )
 
     owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     property_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     visitor_name: Mapped[str] = mapped_column(String(150), nullable=False)
     visitor_phone: Mapped[str] = mapped_column(String(20), nullable=False)
     visitor_email: Mapped[str | None] = mapped_column(String(255))
@@ -195,3 +200,6 @@ class BookingInquiry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("bookings.id", ondelete="SET NULL")
     )
     source_ip: Mapped[str | None] = mapped_column(String(64))
+    claim_token_hash: Mapped[str | None] = mapped_column(String(64))
+    claim_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

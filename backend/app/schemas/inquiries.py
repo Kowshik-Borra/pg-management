@@ -27,6 +27,32 @@ class PublicEnquiryOut(BaseModel):
     property_slug: str
     property_name: str
     status: str
+    linked_to_account: bool = False
+    claim_token: str | None = None
+
+
+class InquiryClaimRequest(BaseModel):
+    claim_token: str = Field(min_length=16, max_length=256)
+
+
+class UserInquiryOut(BaseModel):
+    id: uuid.UUID
+    property_id: uuid.UUID
+    property_slug: str
+    property_name: str
+    property_city: str
+    property_locality: str | None = None
+    property_image_url: str | None = None
+    preferred_move_in_date: date
+    preferred_room_type: str | None = None
+    message: str | None = None
+    status: str
+    owner_notes: str | None = None
+    reviewed_at: datetime | None = None
+    converted_booking_id: uuid.UUID | None = None
+    claimed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class InquiryStatusUpdate(BaseModel):
@@ -49,6 +75,7 @@ class InquiryOut(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
     property_id: uuid.UUID
+    user_id: uuid.UUID | None = None
     property_name: str | None = None
     visitor_name: str
     visitor_phone: str

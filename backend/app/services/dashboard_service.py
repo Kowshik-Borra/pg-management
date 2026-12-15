@@ -7,7 +7,7 @@ from app.core.exceptions import ForbiddenError
 from app.repositories.dashboard_repository import DashboardRepository
 from app.schemas.dashboard import AdminDashboardOut, AdminPropertyOut, OwnerDashboardOut, TenantDashboardOut
 from app.schemas.rent import RentInvoiceOut, RentPaymentOut
-from app.services.isolation import require_owner_context, require_tenant_context
+from app.services.isolation import get_optional_tenant_context, require_owner_context
 from app.services.tenants_service import TenantService
 
 
@@ -24,12 +24,17 @@ class DashboardService:
         return OwnerDashboardOut(**self.repo.get_owner_dashboard(ctx.owner_id, as_of=as_of))
 
     def get_tenant_dashboard(self) -> TenantDashboardOut:
-        ctx = require_tenant_context(self.identity)
-        data = self.repo.get_tenant_dashboard(ctx.tenant_id)
+        ctx = get_optional_tenant_context(self.identity)
+        data = self.repo.get_tenant_dashboard(
+            ctx.tenant_ids if ctx is not None else None,
+            user_id=self.identity.user_id,
+        )
         stay_tuple = data["current_stay"]
         stay_out = TenantService._to_stay_out(*stay_tuple) if stay_tuple is not None else None
         inv = data["next_due_invoice"]
         return TenantDashboardOut(
+            onboarding_state=data["onboarding_state"],  # type: ignore[arg-type]
+            has_tenant_profile=bool(data["has_tenant_profile"]),
             current_stay=stay_out,
             next_due_invoice=RentInvoiceOut.model_validate(inv) if inv is not None else None,
             recent_payments=[RentPaymentOut.model_validate(p) for p in data["recent_payments"]],  # type: ignore[arg-type]

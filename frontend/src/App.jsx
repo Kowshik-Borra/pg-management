@@ -11,6 +11,7 @@ import {
   LoginPage,
   RegisterPage,
   ResetPasswordPage,
+  VerifyEmailPage,
 } from "./pages/auth/AuthPages";
 import HomePage from "./pages/public/HomePage";
 
@@ -47,11 +48,16 @@ const OwnerStaysPage = lazy(() => import("./pages/owner/OwnerStaysPage"));
 const OwnerRentPage = lazy(() => import("./pages/owner/OwnerRentPage"));
 const OwnerDepositsPage = lazy(() => import("./pages/owner/OwnerDepositsPage"));
 const OwnerExpensesPage = lazy(() => import("./pages/owner/OwnerExpensesPage"));
+const OwnerComplaintsPage = lazy(() => import("./pages/owner/OwnerComplaintsPage"));
 const OwnerReportsPage = lazy(() => import("./pages/owner/OwnerReportsPage"));
 const OwnerProfilePage = lazy(() => import("./pages/owner/OwnerProfilePage"));
+const NotificationsPage = lazy(() => import("./pages/common/NotificationsPage"));
 
 const TenantDashboardPage = lazy(() =>
   import("./pages/tenant/TenantPages").then((m) => ({ default: m.TenantDashboardPage }))
+);
+const TenantEnquiriesPage = lazy(() =>
+  import("./pages/tenant/TenantPages").then((m) => ({ default: m.TenantEnquiriesPage }))
 );
 const TenantAccommodationPage = lazy(() =>
   import("./pages/tenant/TenantPages").then((m) => ({ default: m.TenantAccommodationPage }))
@@ -62,6 +68,7 @@ const TenantActiveStayPage = lazy(() =>
 const TenantRentReceiptsPage = lazy(() =>
   import("./pages/tenant/TenantPages").then((m) => ({ default: m.TenantRentReceiptsPage }))
 );
+const TenantComplaintsPage = lazy(() => import("./pages/tenant/TenantComplaintsPage"));
 const TenantProfilePage = lazy(() =>
   import("./pages/tenant/TenantPages").then((m) => ({ default: m.TenantProfilePage }))
 );
@@ -76,9 +83,11 @@ const ROUTE_TITLES = [
   { exact: "/register", title: "Create Account | PG Connect" },
   { exact: "/forgot-password", title: "Forgot Password | PG Connect" },
   { exact: "/reset-password", title: "Reset Password | PG Connect" },
+  { exact: "/verify-email", title: "Verify Email | PG Connect" },
   { exact: "/activate-tenant", title: "Activate Tenant Account | PG Connect" },
   { exact: "/privacy", title: "Privacy Policy | PG Connect" },
   { exact: "/terms", title: "Terms and Conditions | PG Connect" },
+  { exact: "/notifications", title: "Notifications | PG Connect" },
   { prefix: "/admin", title: "Super Admin Portal | PG Connect" },
   { prefix: "/owner", title: "Owner Management Portal | PG Connect" },
   { prefix: "/tenant", title: "Tenant Portal | PG Connect" },
@@ -118,6 +127,7 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/activate-tenant" element={<ActivateTenantPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsPage />} />
@@ -153,6 +163,7 @@ export default function App() {
             <Route path="/owner/rent" element={<OwnerRentPage />} />
             <Route path="/owner/deposits" element={<OwnerDepositsPage />} />
             <Route path="/owner/expenses" element={<OwnerExpensesPage />} />
+            <Route path="/owner/complaints" element={<OwnerComplaintsPage />} />
             <Route path="/owner/reports" element={<OwnerReportsPage />} />
             <Route path="/owner/profile" element={<OwnerProfilePage />} />
           </Route>
@@ -162,10 +173,19 @@ export default function App() {
         <Route element={<ProtectedRoute allowedRoles={["TENANT"]} />}>
           <Route element={<AppLayout />}>
             <Route path="/tenant/dashboard" element={<TenantDashboardPage />} />
+            <Route path="/tenant/enquiries" element={<TenantEnquiriesPage />} />
             <Route path="/tenant/accommodation" element={<TenantAccommodationPage />} />
             <Route path="/tenant/active-stay" element={<TenantActiveStayPage />} />
             <Route path="/tenant/rent" element={<TenantRentReceiptsPage />} />
+            <Route path="/tenant/complaints" element={<TenantComplaintsPage />} />
             <Route path="/tenant/profile" element={<TenantProfilePage />} />
+          </Route>
+        </Route>
+
+        {/* Shared Authenticated Notification Center */}
+        <Route element={<ProtectedRoute allowedRoles={["SUPER_ADMIN", "PG_OWNER", "TENANT"]} />}>
+          <Route element={<AppLayout />}>
+            <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
         </Route>
 

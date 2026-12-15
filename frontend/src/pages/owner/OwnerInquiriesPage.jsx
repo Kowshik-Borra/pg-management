@@ -145,6 +145,7 @@ export default function OwnerInquiriesPage() {
             <option value="CONTACTED">Contacted</option>
             <option value="APPROVED">Approved</option>
             <option value="REJECTED">Rejected</option>
+            <option value="WITHDRAWN">Withdrawn</option>
             <option value="CONVERTED">Converted</option>
           </select>
           <Link to="/owner/bookings" className="btn btn-outline-primary btn-sm">
@@ -301,7 +302,7 @@ export default function OwnerInquiriesPage() {
                     Approve
                   </button>
                 ) : null}
-                {r.status !== "REJECTED" && r.status !== "CONVERTED" ? (
+                {r.status !== "REJECTED" && r.status !== "CONVERTED" && r.status !== "WITHDRAWN" ? (
                   <>
                     <button
                       type="button"

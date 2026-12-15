@@ -26,6 +26,8 @@ from app.schemas.auth import (
     TokenPairOut,
     UserOut,
 )
+from app.services.email_service import EmailService
+from app.services.notifications_service import NotificationService
 
 # Precomputed dummy Argon2id hash to equalize invalid-email login timing.
 _DUMMY_PASSWORD_HASH = hash_password("pg-connect-dummy-password-never-used")
@@ -34,10 +36,11 @@ _DUMMY_PASSWORD_HASH = hash_password("pg-connect-dummy-password-never-used")
 class AuthService:
     """Business logic for registration, login, token rotation, password resets, and tenant activation."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, email_service: EmailService | None = None) -> None:
         self.db = db
         self.repo = AuthRepository(db)
         self.settings = get_settings()
+        self.email = email_service or EmailService()
 
     def _resolve_role_context(self, user: User) -> tuple[uuid.UUID | None, uuid.UUID | None]:
         """Resolve owner_id or tenant_id from the database under transaction-local RLS."""
@@ -87,10 +90,32 @@ class AuthService:
                 phone=user.phone,
                 role=user.role,
                 status=user.status,
+                is_verified=user.is_verified,
                 owner_id=owner_id,
                 tenant_id=tenant_id,
             ),
         )
+
+    def _create_and_send_verification(self, user: User) -> str:
+        self.repo.invalidate_unused_tokens(user_id=user.id, purpose="EMAIL_VERIFICATION")
+        raw_tok = generate_opaque_token()
+        expires_at = datetime.now(timezone.utc) + timedelta(
+            hours=self.settings.email_verification_expire_hours
+        )
+        self.repo.create_password_reset_token(
+            user_id=user.id,
+            tenant_id=None,
+            purpose="EMAIL_VERIFICATION",
+            token_hash=hash_token(raw_tok),
+            expires_at=expires_at,
+        )
+        verify_url = f"{self.settings.frontend_base_url.rstrip('/')}/verify-email?token={raw_tok}"
+        self.email.send_verification_email(
+            to_email=user.email,
+            full_name=user.full_name,
+            verify_url=verify_url,
+        )
+        return raw_tok
 
     def register_owner(self, payload: OwnerRegisterRequest, *, ip_address: str | None = None) -> OwnerRegisterOut:
         existing = self.repo.get_user_by_email(payload.email)
@@ -133,6 +158,7 @@ class AuthService:
             new_values={"status": user_status, "approval_status": approval_status},
             ip_address=ip_address,
         )
+        self._create_and_send_verification(user)
         self.db.commit()
 
         return OwnerRegisterOut(
@@ -143,6 +169,7 @@ class AuthService:
                 phone=user.phone,
                 role=user.role,
                 status=user.status,
+                is_verified=user.is_verified,
                 owner_id=profile.id,
                 tenant_id=None,
             ),
@@ -157,7 +184,7 @@ class AuthService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> TokenPairOut:
-        """Register an active tenant user account with email and password."""
+        """Register an active tenant user account with email and password (unverified until confirmed)."""
         existing = self.repo.get_user_by_email(payload.email)
         if existing is not None:
             if existing.role == "TENANT" and existing.status == "PENDING":
@@ -175,7 +202,7 @@ class AuthService:
             role="TENANT",
             status="ACTIVE",
             is_active=True,
-            is_verified=True,
+            is_verified=False,
         )
         pair = self._issue_token_pair(
             user=user,
@@ -191,9 +218,10 @@ class AuthService:
             action="TENANT_REGISTERED",
             entity_type="users",
             entity_id=user.id,
-            new_values={"status": "ACTIVE"},
+            new_values={"status": "ACTIVE", "is_verified": False},
             ip_address=ip_address,
         )
+        self._create_and_send_verification(user)
         self.db.commit()
         return pair
 
@@ -301,7 +329,7 @@ class AuthService:
         user_agent: str | None = None,
     ) -> TokenPairOut:
         token_hash = hash_token(raw_refresh_token)
-        stored = self.repo.get_refresh_token_by_hash(token_hash)
+        stored = self.repo.get_refresh_token_by_hash(token_hash, for_update=True)
         if stored is None:
             raise UnauthorizedError("Invalid refresh token", error_code="INVALID_REFRESH_TOKEN")
 
@@ -354,12 +382,78 @@ class AuthService:
             )
             self.db.commit()
 
+    def verify_email(self, raw_token: str, *, ip_address: str | None = None) -> UserOut:
+        """Verify a user's email address using a single-use expiring token."""
+        token_row = self.repo.get_password_reset_token_by_hash(
+            hash_token(raw_token),
+            purpose="EMAIL_VERIFICATION",
+        )
+        now = datetime.now(timezone.utc)
+        if token_row is None or token_row.used_at is not None or token_row.expires_at <= now or token_row.user_id is None:
+            raise UnauthorizedError("Invalid or expired email verification token", error_code="INVALID_VERIFICATION_TOKEN")
+
+        user = self.repo.get_user_by_id(token_row.user_id)
+        if user is None or user.status == "SUSPENDED":
+            raise ForbiddenError("Account is not eligible for verification", error_code="ACCOUNT_SUSPENDED")
+
+        user.is_verified = True
+        token_row.used_at = now
+        owner_id, tenant_id = self._resolve_role_context(user)
+        self.repo.write_auth_audit_log(
+            owner_id=owner_id,
+            actor_user_id=user.id,
+            actor_role=user.role,
+            action="EMAIL_VERIFIED",
+            entity_type="users",
+            entity_id=user.id,
+            ip_address=ip_address,
+        )
+        NotificationService(self.db).notify_user(
+            user_id=user.id,
+            owner_id=owner_id,
+            notification_type="EMAIL_VERIFIED",
+            title="Email verified",
+            message="Your email address has been verified successfully.",
+            payload={"user_id": str(user.id)},
+            event_key=f"user:{user.id}:email_verified",
+        )
+        self.db.commit()
+        return UserOut(
+            id=user.id,
+            email=user.email,
+            full_name=user.full_name,
+            phone=user.phone,
+            role=user.role,
+            status=user.status,
+            is_verified=user.is_verified,
+            owner_id=owner_id,
+            tenant_id=tenant_id,
+        )
+
+    def resend_verification(self, email: str, *, ip_address: str | None = None) -> None:
+        """Re-issue an email verification link if account exists and is unverified."""
+        user = self.repo.get_user_by_email(email)
+        if user is None or user.status == "SUSPENDED" or user.is_verified:
+            return
+        self._create_and_send_verification(user)
+        self.repo.write_auth_audit_log(
+            owner_id=None,
+            actor_user_id=user.id,
+            actor_role=user.role,
+            action="EMAIL_VERIFICATION_RESENT",
+            entity_type="users",
+            entity_id=user.id,
+            ip_address=ip_address,
+        )
+        self.db.commit()
+
     def initiate_password_reset(self, email: str, *, ip_address: str | None = None) -> str | None:
-        """Create a single-use password reset token if user exists; return raw token internally only."""
+        """Create a single-use password reset token and email reset link without leaking user existence."""
         user = self.repo.get_user_by_email(email)
         if user is None or user.status == "SUSPENDED" or not user.is_active:
             return None
 
+        self.repo.invalidate_unused_tokens(user_id=user.id, purpose="PASSWORD_RESET")
         raw_token = generate_opaque_token()
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=self.settings.reset_token_expire_minutes)
         self.repo.create_password_reset_token(
@@ -368,6 +462,13 @@ class AuthService:
             purpose="PASSWORD_RESET",
             token_hash=hash_token(raw_token),
             expires_at=expires_at,
+        )
+        reset_url = f"{self.settings.frontend_base_url.rstrip('/')}/reset-password?token={raw_token}"
+        self.email.send_password_reset_email(
+            to_email=user.email,
+            full_name=user.full_name,
+            reset_url=reset_url,
+            expires_minutes=self.settings.reset_token_expire_minutes,
         )
         self.repo.write_auth_audit_log(
             owner_id=None,
@@ -497,6 +598,15 @@ class AuthService:
             entity_id=tenant.id,
             ip_address=ip_address,
         )
+        NotificationService(self.db).notify_user(
+            user_id=user.id,
+            owner_id=tenant.owner_id,
+            notification_type="ACCOUNT_ACTIVATED",
+            title="Tenant account activated",
+            message="Your PG Connect tenant account is now active.",
+            payload={"tenant_id": str(tenant.id)},
+            event_key=f"user:{user.id}:tenant_activated:{tenant.id}",
+        )
         self.db.commit()
         return pair
 
@@ -521,6 +631,7 @@ class AuthService:
             phone=user.phone,
             role=user.role,
             status=user.status,
+            is_verified=user.is_verified,
             owner_id=owner_id,
             tenant_id=tenant_id,
         )

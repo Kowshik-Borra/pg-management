@@ -26,7 +26,8 @@ from app.schemas.rent import (
     RentPaymentOut,
 )
 from app.services.audit_service import AuditService
-from app.services.isolation import require_owner_context, require_tenant_context
+from app.services.isolation import get_optional_tenant_context, require_owner_context, require_tenant_context
+from app.services.notifications_service import NotificationService
 from app.utils.pdf_receipt import generate_payment_receipt_pdf
 
 
@@ -80,6 +81,7 @@ class RentService:
         self.identity = identity
         self.repo = RentRepository(db)
         self.audit = AuditService(db)
+        self.notifications = NotificationService(db, identity)
 
     def _create_invoice_for_allocation(
         self,
@@ -172,6 +174,15 @@ class RentService:
             new_values={"invoice_number": inv.invoice_number, "amount_due": str(inv.amount_due)},
             ip_address=ip_address,
         )
+        self.notifications.notify_tenant(
+            tenant_id=inv.tenant_id,
+            owner_id=ctx.owner_id,
+            notification_type="RENT_INVOICE_GENERATED",
+            title=f"Rent invoice {inv.invoice_number}",
+            message=f"Rent invoice for {inv.billing_month.strftime('%B %Y')} (INR {inv.amount_due}) is due on {inv.due_date}.",
+            payload={"invoice_id": str(inv.id), "invoice_number": inv.invoice_number},
+            event_key=f"invoice:{inv.id}:generated",
+        )
         self.db.commit()
         return RentInvoiceOut.model_validate(inv)
 
@@ -206,6 +217,15 @@ class RentService:
                 due_date=due_date,
             )
             generated.append(inv)
+            self.notifications.notify_tenant(
+                tenant_id=inv.tenant_id,
+                owner_id=ctx.owner_id,
+                notification_type="RENT_INVOICE_GENERATED",
+                title=f"Rent invoice {inv.invoice_number}",
+                message=f"Rent invoice for {inv.billing_month.strftime('%B %Y')} (INR {inv.amount_due}) is due on {inv.due_date}.",
+                payload={"invoice_id": str(inv.id), "invoice_number": inv.invoice_number},
+                event_key=f"invoice:{inv.id}:generated",
+            )
 
         self.audit.record(
             owner_id=ctx.owner_id,
@@ -340,6 +360,15 @@ class RentService:
                 "invoice_id": str(inv.id),
             },
             ip_address=ip_address,
+        )
+        self.notifications.notify_tenant(
+            tenant_id=inv.tenant_id,
+            owner_id=ctx.owner_id,
+            notification_type="PAYMENT_RECORDED",
+            title=f"Payment receipt {payment.receipt_number}",
+            message=f"Payment of INR {payment.amount} recorded for invoice {inv.invoice_number}.",
+            payload={"payment_id": str(payment.id), "receipt_number": payment.receipt_number},
+            event_key=f"payment:{payment.id}:recorded",
         )
         self.db.commit()
         return RentPaymentOut.model_validate(payment)
@@ -531,7 +560,7 @@ class RentService:
             res = self.repo.get_receipt_context(payment_id=payment_id, owner_id=ctx.owner_id)
         elif self.identity.role == "TENANT":
             t_ctx = require_tenant_context(self.identity)
-            res = self.repo.get_receipt_context(payment_id=payment_id, tenant_id=t_ctx.tenant_id)
+            res = self.repo.get_receipt_context(payment_id=payment_id, tenant_id=t_ctx.tenant_ids)
         else:
             res = None
 
@@ -556,9 +585,13 @@ class RentService:
         return f"{receipt_no}.pdf", pdf_bytes
 
     def list_my_invoices_as_tenant(self) -> list[RentInvoiceOut]:
-        ctx = require_tenant_context(self.identity)
-        return [RentInvoiceOut.model_validate(i) for i in self.repo.list_invoices_for_tenant(ctx.tenant_id)]
+        ctx = get_optional_tenant_context(self.identity)
+        if ctx is None:
+            return []
+        return [RentInvoiceOut.model_validate(i) for i in self.repo.list_invoices_for_tenant(ctx.tenant_ids)]
 
     def list_my_payments_as_tenant(self) -> list[RentPaymentOut]:
-        ctx = require_tenant_context(self.identity)
-        return [RentPaymentOut.model_validate(p) for p in self.repo.list_payments_for_tenant(ctx.tenant_id)]
+        ctx = get_optional_tenant_context(self.identity)
+        if ctx is None:
+            return []
+        return [RentPaymentOut.model_validate(p) for p in self.repo.list_payments_for_tenant(ctx.tenant_ids)]

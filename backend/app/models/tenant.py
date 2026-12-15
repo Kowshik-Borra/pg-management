@@ -38,7 +38,9 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         UniqueConstraint("id", "owner_id", name="uq_tenants_id_owner"),
         UniqueConstraint("owner_id", "phone", name="uq_tenants_owner_phone"),
+        UniqueConstraint("owner_id", "user_id", name="uq_tenants_owner_user_id"),
         Index("ix_tenants_owner_status", "owner_id", "status"),
+        Index("ix_tenants_user_id", "user_id"),
         Index(
             "uq_tenants_owner_email_lower",
             "owner_id",
@@ -56,7 +58,6 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
-        unique=True,
     )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255))
@@ -77,7 +78,7 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     owner: Mapped["OwnerProfile"] = relationship(back_populates="tenants")
-    user: Mapped["User | None"] = relationship(back_populates="tenant_profile")
+    user: Mapped["User | None"] = relationship(back_populates="tenant_profiles")
     bookings: Mapped[list["Booking"]] = relationship(
         back_populates="tenant",
         foreign_keys="Booking.tenant_id",

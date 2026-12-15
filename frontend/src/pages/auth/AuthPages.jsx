@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import FormField from "../../components/FormField";
@@ -642,6 +642,122 @@ export function ActivateTenantPage() {
           {submitting ? "Activating..." : "Activate Account"}
         </button>
       </form>
+    </AuthCard>
+  );
+}
+
+export function VerifyEmailPage() {
+  const [searchParams] = useSearchParams();
+  const tokenFromUrl = searchParams.get("token") || "";
+  const [token, setToken] = useState(tokenFromUrl);
+  const [status, setStatus] = useState(tokenFromUrl ? "verifying" : "idle");
+  const [message, setMessage] = useState("");
+  const [resendEmail, setResendEmail] = useState("");
+  const [resending, setResending] = useState(false);
+  const { showSuccess, showError } = useToast();
+
+  useEffect(() => {
+    if (!tokenFromUrl) return;
+    let active = true;
+    (async () => {
+      setStatus("verifying");
+      setMessage("");
+      try {
+        await apiClient.post("/auth/verify-email", { token: tokenFromUrl });
+        if (!active) return;
+        setStatus("verified");
+        setMessage("Your email address has been verified.");
+      } catch (err) {
+        if (!active) return;
+        const parsed = extractApiError(err);
+        setStatus("error");
+        setMessage(parsed.message || "Verification link is invalid or expired.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [tokenFromUrl]);
+
+  const handleManualVerify = async (e) => {
+    e.preventDefault();
+    if (!token.trim()) return;
+    setStatus("verifying");
+    setMessage("");
+    try {
+      await apiClient.post("/auth/verify-email", { token: token.trim() });
+      setStatus("verified");
+      setMessage("Your email address has been verified.");
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setStatus("error");
+      setMessage(parsed.message || "Verification token is invalid or expired.");
+    }
+  };
+
+  const handleResend = async (e) => {
+    e.preventDefault();
+    if (!resendEmail.trim()) return;
+    setResending(true);
+    try {
+      await apiClient.post("/auth/resend-verification", { email: resendEmail.trim() });
+      showSuccess("If an unverified account matches that email, a fresh link has been sent.");
+    } catch (err) {
+      showError(extractApiError(err).message);
+    } finally {
+      setResending(false);
+    }
+  };
+
+  return (
+    <AuthCard
+      title="Email Verification"
+      subtitle="Confirm your email address to keep account recovery enabled."
+      footer={<Link to="/login">Back to Sign In</Link>}
+    >
+      {status === "verifying" ? (
+        <div className="alert alert-light border small">Verifying your email link...</div>
+      ) : null}
+      {status === "verified" ? (
+        <div className="alert alert-success small">
+          {message}{" "}
+          <Link to="/login" className="fw-semibold">
+            Sign in to continue
+          </Link>
+        </div>
+      ) : null}
+      {status === "error" ? <div className="alert alert-danger small">{message}</div> : null}
+
+      {status !== "verified" ? (
+        <>
+          <form onSubmit={handleManualVerify} className="mb-3">
+            <FormField
+              name="token"
+              label="Verification Token"
+              required
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary w-100" disabled={status === "verifying"}>
+              {status === "verifying" ? "Verifying..." : "Verify Email"}
+            </button>
+          </form>
+          <hr className="my-3" />
+          <form onSubmit={handleResend}>
+            <FormField
+              name="resendEmail"
+              label="Need a fresh verification email?"
+              type="email"
+              value={resendEmail}
+              placeholder="name@example.com"
+              onChange={(e) => setResendEmail(e.target.value)}
+            />
+            <button type="submit" className="btn btn-outline-secondary w-100" disabled={resending}>
+              {resending ? "Sending..." : "Resend Verification Link"}
+            </button>
+          </form>
+        </>
+      ) : null}
     </AuthCard>
   );
 }

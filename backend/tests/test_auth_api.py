@@ -7,17 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.exceptions import EmailDeliveryError
 from app.core.rate_limit import rate_limiter
 from app.core.security import create_access_token, hash_password, hash_token
 from app.models import AuditLog, OwnerProfile, PasswordResetToken, Tenant, User
 from app.services.auth_service import AuthService
+from app.services.email_service import EmailService, email_outbox
 
 
 @pytest.fixture(autouse=True)
 def _reset_limiter() -> None:
     rate_limiter.reset()
+    email_outbox.clear()
     yield
     rate_limiter.reset()
+    email_outbox.clear()
 
 
 def _create_active_user(
@@ -454,3 +458,123 @@ def test_tenant_self_registration_session_check_and_activation_invite_isolation(
         "/api/v1/auth/login",
         json={"email": "invited.tenant@example.com", "password": "InvitedUserPass123!"},
     ).status_code == 200
+
+
+def test_email_verification_reset_activation_delivery_and_provider_failure(
+    client: TestClient,
+    db_session: Session,
+    db_super_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+    from tests.conftest import seed_owner_hierarchy
+
+    # 1. Tenant self-registration sets is_verified=False and dispatches verification email.
+    reg_res = client.post(
+        "/api/v1/auth/register-tenant",
+        json={
+            "email": "verify.me@example.com",
+            "password": "VerifyPassword123!",
+            "full_name": "Verify User",
+        },
+    )
+    assert reg_res.status_code == 201
+    assert reg_res.json()["data"]["user"]["is_verified"] is False
+    msgs = email_outbox.list_messages()
+    assert len(msgs) == 1
+    assert msgs[0].to_email == "verify.me@example.com"
+    assert "verify-email?token=" in msgs[0].text_body
+
+    # Extract raw verification token from email URL
+    url_line = next(line for line in msgs[0].text_body.splitlines() if "/verify-email?token=" in line)
+    token_1 = parse_qs(urlparse(url_line.strip()).query)["token"][0]
+
+    # Invalid verification token rejected
+    bad_verify = client.post("/api/v1/auth/verify-email", json={"token": "invalid-token-00000000"})
+    assert bad_verify.status_code == 401
+    assert bad_verify.json()["error_code"] == "INVALID_VERIFICATION_TOKEN"
+
+    # Resend verification issues a fresh token and invalidates the previous one
+    email_outbox.clear()
+    resend_res = client.post(
+        "/api/v1/auth/resend-verification",
+        json={"email": "verify.me@example.com"},
+    )
+    assert resend_res.status_code == 200
+    assert len(email_outbox.list_messages()) == 1
+    url_line_2 = next(
+        line for line in email_outbox.list_messages()[0].text_body.splitlines() if "/verify-email?token=" in line
+    )
+    token_2 = parse_qs(urlparse(url_line_2.strip()).query)["token"][0]
+    assert token_2 != token_1
+
+    # Old token_1 is invalidated when token_2 was issued
+    stale_verify = client.post("/api/v1/auth/verify-email", json={"token": token_1})
+    assert stale_verify.status_code == 401
+
+    # Valid token_2 verifies email
+    ok_verify = client.post("/api/v1/auth/verify-email", json={"token": token_2})
+    assert ok_verify.status_code == 200
+    assert ok_verify.json()["data"]["is_verified"] is True
+
+    # Reused token_2 cannot be replayed
+    replay_verify = client.post("/api/v1/auth/verify-email", json={"token": token_2})
+    assert replay_verify.status_code == 401
+
+    # Expired verification token rejected
+    user_row = db_session.scalar(select(User).where(User.email == "verify.me@example.com"))
+    assert user_row is not None
+    expired_raw = "expired_verify_tok_123456"
+    now = datetime.now(timezone.utc)
+    with db_session.begin_nested():
+        db_session.add(
+            PasswordResetToken(
+                user_id=user_row.id,
+                purpose="EMAIL_VERIFICATION",
+                token_hash=hash_token(expired_raw),
+                created_at=now - timedelta(hours=2),
+                expires_at=now - timedelta(hours=1),
+            )
+        )
+    exp_res = client.post("/api/v1/auth/verify-email", json={"token": expired_raw})
+    assert exp_res.status_code == 401
+
+    # 2. Forgot-password sends email for existing account and returns generic response for missing account.
+    email_outbox.clear()
+    missing_fp = client.post("/api/v1/auth/forgot-password", json={"email": "nonexistent@example.com"})
+    assert missing_fp.status_code == 200
+    assert len(email_outbox.list_messages()) == 0
+
+    ok_fp = client.post("/api/v1/auth/forgot-password", json={"email": "verify.me@example.com"})
+    assert ok_fp.status_code == 200
+    assert len(email_outbox.list_messages()) == 1
+    assert "/reset-password?token=" in email_outbox.list_messages()[0].text_body
+
+    # 3. Owner-created tenant dispatches activation email to outbox.
+    owner_a = seed_owner_hierarchy(db_super_session, email_prefix="mail_a", slug="mail-a")
+    tok_a, _ = create_access_token(
+        user_id=owner_a["owner_user_id"], role="PG_OWNER", owner_id=owner_a["owner_id"]
+    )
+    email_outbox.clear()
+    ct_res = client.post(
+        "/api/v1/tenants",
+        headers={"Authorization": f"Bearer {tok_a}"},
+        json={
+            "full_name": "Emailed Tenant",
+            "email": "emailed.tenant@example.com",
+            "phone": "+919876541122",
+        },
+    )
+    assert ct_res.status_code == 201
+    assert len(email_outbox.list_messages()) == 1
+    assert email_outbox.list_messages()[0].to_email == "emailed.tenant@example.com"
+    assert "/activate-tenant?token=" in email_outbox.list_messages()[0].text_body
+
+    # 4. Email provider failure surfaces 503 EMAIL_DELIVERY_FAILED safely.
+    def _broken_send(self: EmailService, **kwargs: object) -> None:
+        raise EmailDeliveryError("SMTP upstream unavailable")
+
+    monkeypatch.setattr(EmailService, "send", _broken_send)
+    fail_fp = client.post("/api/v1/auth/forgot-password", json={"email": "verify.me@example.com"})
+    assert fail_fp.status_code == 503
+    assert fail_fp.json()["error_code"] == "EMAIL_DELIVERY_FAILED"

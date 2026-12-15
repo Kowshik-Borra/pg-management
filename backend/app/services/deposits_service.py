@@ -17,7 +17,7 @@ from app.schemas.deposits import (
     DepositTransactionOut,
 )
 from app.services.audit_service import AuditService
-from app.services.isolation import require_owner_context, require_tenant_context
+from app.services.isolation import get_optional_tenant_context, require_owner_context
 
 
 class DepositService:
@@ -232,5 +232,7 @@ class DepositService:
         return [DepositTransactionOut.model_validate(t) for t in txns]
 
     def list_my_deposits_as_tenant(self) -> list[DepositOut]:
-        ctx = require_tenant_context(self.identity)
-        return [self._to_out(d) for d in self.repo.list_deposits_for_tenant(ctx.tenant_id)]
+        ctx = get_optional_tenant_context(self.identity)
+        if ctx is None:
+            return []
+        return [self._to_out(d) for d in self.repo.list_deposits_for_tenant(ctx.tenant_ids)]

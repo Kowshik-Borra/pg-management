@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date
 import uuid
 
@@ -170,7 +171,7 @@ class RentRepository(OwnerScopedRepository[RentInvoice]):
         *,
         payment_id: uuid.UUID,
         owner_id: uuid.UUID | None = None,
-        tenant_id: uuid.UUID | None = None,
+        tenant_id: uuid.UUID | Sequence[uuid.UUID] | None = None,
     ) -> tuple[RentPayment, PGProperty, Tenant, str, list[tuple[str, object]]] | None:
         stmt = (
             select(RentPayment, PGProperty, Tenant)
@@ -181,7 +182,10 @@ class RentRepository(OwnerScopedRepository[RentInvoice]):
         if owner_id is not None:
             stmt = stmt.where(RentPayment.owner_id == owner_id)
         if tenant_id is not None:
-            stmt = stmt.where(RentPayment.tenant_id == tenant_id)
+            tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+            if not tids:
+                return None
+            stmt = stmt.where(RentPayment.tenant_id.in_(tids))
 
         row = self.db.execute(stmt).first()
         if row is None:
@@ -208,20 +212,26 @@ class RentRepository(OwnerScopedRepository[RentInvoice]):
         )
         return payment, prop, tenant, str(business_name), [(r[0], r[1]) for r in alloc_rows]
 
-    def list_invoices_for_tenant(self, tenant_id: uuid.UUID) -> list[RentInvoice]:
+    def list_invoices_for_tenant(self, tenant_id: uuid.UUID | Sequence[uuid.UUID]) -> list[RentInvoice]:
+        tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+        if not tids:
+            return []
         return list(
             self.db.scalars(
                 select(RentInvoice)
-                .where(RentInvoice.tenant_id == tenant_id)
+                .where(RentInvoice.tenant_id.in_(tids))
                 .order_by(RentInvoice.billing_month.desc())
             ).all()
         )
 
-    def list_payments_for_tenant(self, tenant_id: uuid.UUID) -> list[RentPayment]:
+    def list_payments_for_tenant(self, tenant_id: uuid.UUID | Sequence[uuid.UUID]) -> list[RentPayment]:
+        tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+        if not tids:
+            return []
         return list(
             self.db.scalars(
                 select(RentPayment)
-                .where(RentPayment.tenant_id == tenant_id)
+                .where(RentPayment.tenant_id.in_(tids))
                 .order_by(RentPayment.paid_at.desc())
             ).all()
         )

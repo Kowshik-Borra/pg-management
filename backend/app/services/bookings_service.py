@@ -19,7 +19,8 @@ from app.schemas.bookings import (
     BookingOut,
 )
 from app.services.audit_service import AuditService
-from app.services.isolation import require_owner_context, require_tenant_context
+from app.services.isolation import get_optional_tenant_context, require_owner_context
+from app.services.notifications_service import NotificationService
 
 
 class BookingService:
@@ -34,6 +35,7 @@ class BookingService:
         self.rooms = OwnerScopedRepository(db, Room)
         self.beds = OwnerScopedRepository(db, Bed)
         self.audit = AuditService(db)
+        self.notifications = NotificationService(db, identity)
 
     def create_booking(self, payload: BookingCreate, *, ip_address: str | None = None) -> BookingOut:
         ctx = require_owner_context(self.identity)
@@ -113,8 +115,10 @@ class BookingService:
         return [BookingOut.model_validate(b) for b in items], total
 
     def list_my_bookings_as_tenant(self) -> list[BookingOut]:
-        ctx = require_tenant_context(self.identity)
-        items = self.repo.list_bookings_for_tenant(ctx.tenant_id)
+        ctx = get_optional_tenant_context(self.identity)
+        if ctx is None:
+            return []
+        items = self.repo.list_bookings_for_tenant(ctx.tenant_ids)
         return [BookingOut.model_validate(b) for b in items]
 
     def approve_booking(
@@ -198,6 +202,15 @@ class BookingService:
             old_values={"status": "PENDING"},
             new_values={"status": "CONFIRMED", "allocation_id": str(allocation.id), "bed_id": str(bed.id)},
             ip_address=ip_address,
+        )
+        self.notifications.notify_tenant(
+            tenant_id=booking.tenant_id,
+            owner_id=ctx.owner_id,
+            notification_type="RESERVATION_CONFIRMED",
+            title="Reservation confirmed",
+            message=f"Bed {bed.bed_number} has been reserved starting {allocation.start_date}.",
+            payload={"booking_id": str(booking.id), "allocation_id": str(allocation.id)},
+            event_key=f"booking:{booking.id}:confirmed",
         )
         self.db.flush()
         self.db.refresh(booking)

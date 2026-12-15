@@ -101,5 +101,16 @@ This roadmap governs the incremental transformation of PG Connect from an intern
 ## Phase 10: Deployment Preparation and Custom Domain Launch Gate
 - **Objective**: Prepare containerization and production checklists without deploying or purchasing domains without approval.
 - **Changes**:
-  - Production `Dockerfile` (backend and frontend), `.dockerignore`, reverse-proxy `nginx`/`Caddy` routing spec, production environment variable template, PostgreSQL backup/restore runbook, and pre-launch custom-domain checklist.
-- **Launch Gate**: Platform stays unpublished/non-production until custom domain DNS, HTTPS, favicon, legal pages, migrations, and all automated + manual QA gates are verified.
+  - Production `Dockerfile` (backend and frontend), `docker-compose.yml` (Redis, FastAPI backend, Nginx frontend), `.dockerignore`, reverse-proxy `nginx` routing spec, production environment variable template, PostgreSQL backup/restore runbook, and pre-launch custom-domain checklist.
+- **Launch Gate**: Platform stays unpublished/non-production until custom domain DNS, HTTPS, favicon, legal pages, migrations (`0013_notif_complaints_rls`), and all automated + manual QA gates are verified.
+
+---
+
+## Completed Post-Transformation Production Improvements (Migrations `0010` to `0013`)
+- **Tenant Onboarding & Navigation**: Empty-state APIs for unlinked tenants (`NOT_LINKED`, `ENQUIRY_PENDING`, `STAY_ACTIVE`, `STAY_COMPLETED`), `Find a PG` (`/pgs`), and `My Enquiries` (`/tenant/enquiries`).
+- **User-Linked Enquiries & Claiming**: Authenticated user attribution (`booking_inquiries.user_id`), withdrawal (`PATCH`/`POST`), and single-use claim codes (`0010_user_linked_inquiries`).
+- **Multi-Owner Tenancy (`0011_tenant_owner_multi_rel`)**: Replaced global `uq_tenants_user_id` with `UNIQUE (owner_id, user_id)` and updated `app_user_owns_tenant()` RLS policies.
+- **Transactional Email (`0012_email_verification_tokens`)**: Verification (`POST /auth/verify-email`, `/verify-email`), resend verification, forgot-password email delivery, and owner-created tenant activation invites via configurable `EmailService` (`memory`, `console`, `smtp`).
+- **Complaints & Persistent Notifications (`0013_notif_complaints_rls`)**: Tenant complaint submission and owner `OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED` resolution (`/tenant/complaints`, `/owner/complaints`), plus idempotent persistent notifications (`/notifications`) across domain events.
+- **Security Hardening**: Row-locked (`FOR UPDATE`) concurrent refresh token rotation and shared Redis RESP2 sliding-window rate limiting with local fallback.
+- **Verified Suites**: Backend Pytest `59 passed` (`pg_connect_test`), Frontend Vitest `21 passed` (`app.test.jsx`), Vite production `dist/` build clean.

@@ -22,7 +22,8 @@ from app.schemas.tenants import (
     TenantUpdate,
 )
 from app.services.audit_service import AuditService
-from app.services.isolation import require_owner_context, require_tenant_context
+from app.services.email_service import EmailService
+from app.services.isolation import get_optional_tenant_context, require_owner_context
 
 
 class TenantService:
@@ -34,7 +35,29 @@ class TenantService:
         self.repo = TenantRepository(db)
         self.auth_repo = AuthRepository(db)
         self.audit = AuditService(db)
+        self.email_service = EmailService()
         self.settings = get_settings()
+
+    def _send_activation_email(
+        self,
+        *,
+        owner_user_id: uuid.UUID,
+        to_email: str,
+        tenant_name: str,
+        raw_token: str,
+    ) -> None:
+        owner_profile = self.auth_repo.get_owner_profile_by_user_id(owner_user_id)
+        business_name = owner_profile.business_name if owner_profile else "PG Connect"
+        activation_url = (
+            f"{self.settings.frontend_base_url.rstrip('/')}"
+            f"/activate-tenant?token={quote(raw_token)}&email={quote(to_email)}"
+        )
+        self.email_service.send_tenant_activation_email(
+            to_email=to_email,
+            tenant_name=tenant_name,
+            business_name=business_name,
+            activation_url=activation_url,
+        )
 
     @staticmethod
     def _to_stay_out(alloc: BedAllocation, prop: PGProperty, room: Room, bed: Bed) -> StaySummaryOut:
@@ -162,14 +185,21 @@ class TenantService:
                 error_code="TENANT_CONFLICT",
             ) from exc
 
-        if activation_required and linked_user_id is not None:
+        if activation_required and linked_user_id is not None and email_norm is not None:
             raw_tok = generate_opaque_token()
+            self.auth_repo.invalidate_unused_tokens(user_id=linked_user_id, purpose="TENANT_ACTIVATION")
             self.auth_repo.create_password_reset_token(
                 user_id=linked_user_id,
                 tenant_id=tenant.id,
                 purpose="TENANT_ACTIVATION",
                 token_hash=hash_token(raw_tok),
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=72),
+            )
+            self._send_activation_email(
+                owner_user_id=ctx.user_id,
+                to_email=email_norm,
+                tenant_name=tenant.full_name,
+                raw_token=raw_tok,
             )
             if self.settings.app_env != "production":
                 activation_token_raw = raw_tok
@@ -269,12 +299,19 @@ class TenantService:
             raise ConflictError("Tenant user account is suspended", error_code="ACCOUNT_SUSPENDED")
 
         raw_tok = generate_opaque_token()
+        self.auth_repo.invalidate_unused_tokens(user_id=linked_user.id, purpose="TENANT_ACTIVATION")
         self.auth_repo.create_password_reset_token(
             user_id=linked_user.id,
             tenant_id=tenant.id,
             purpose="TENANT_ACTIVATION",
             token_hash=hash_token(raw_tok),
             expires_at=datetime.now(timezone.utc) + timedelta(hours=72),
+        )
+        self._send_activation_email(
+            owner_user_id=ctx.user_id,
+            to_email=email_norm,
+            tenant_name=tenant.full_name,
+            raw_token=raw_tok,
         )
         self.audit.record(
             owner_id=ctx.owner_id,
@@ -339,6 +376,8 @@ class TenantService:
         return [self._to_stay_out(*r) for r in rows]
 
     def get_my_stays_as_tenant(self) -> list[StaySummaryOut]:
-        ctx = require_tenant_context(self.identity)
-        rows = self.repo.get_stays_for_tenant(tenant_id=ctx.tenant_id, active_only=False)
+        ctx = get_optional_tenant_context(self.identity)
+        if ctx is None:
+            return []
+        rows = self.repo.get_stays_for_tenant(tenant_id=ctx.tenant_ids, active_only=False)
         return [self._to_stay_out(*r) for r in rows]

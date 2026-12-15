@@ -13,12 +13,14 @@ from app.schemas.auth import (
     OwnerRegisterOut,
     OwnerRegisterRequest,
     RefreshTokenRequest,
+    ResendVerificationRequest,
     ResetPasswordRequest,
     SessionStatusOut,
     TenantActivateRequest,
     TenantRegisterRequest,
     TokenPairOut,
     UserOut,
+    VerifyEmailRequest,
 )
 from app.schemas.common import ApiResponse
 from app.services.auth_service import AuthService
@@ -32,6 +34,10 @@ _login_rate_limit = rate_limit_dependency(
 _password_reset_rate_limit = rate_limit_dependency(
     scope="auth_password_reset",
     limit_getter=lambda: get_settings().password_reset_rate_limit_per_minute,
+)
+_email_rate_limit = rate_limit_dependency(
+    scope="auth_email",
+    limit_getter=lambda: get_settings().email_rate_limit_per_minute,
 )
 
 
@@ -221,6 +227,36 @@ def activate_tenant(
     return ApiResponse(success=True, message="Tenant account activated", data=pair)
 
 
+@router.post("/verify-email", response_model=ApiResponse[UserOut])
+def verify_email(
+    payload: VerifyEmailRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ApiResponse[UserOut]:
+    """Verify a user's email address with a single-use verification token."""
+    user = AuthService(db).verify_email(payload.token, ip_address=_client_ip(request))
+    return ApiResponse(success=True, message="Email address verified", data=user)
+
+
+@router.post(
+    "/resend-verification",
+    response_model=ApiResponse[None],
+    dependencies=[Depends(_email_rate_limit)],
+)
+def resend_verification(
+    payload: ResendVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ApiResponse[None]:
+    """Resend email verification instructions without leaking whether an email is registered."""
+    AuthService(db).resend_verification(payload.email, ip_address=_client_ip(request))
+    return ApiResponse(
+        success=True,
+        message="If an unverified account matches that email, a verification link has been sent",
+        data=None,
+    )
+
+
 @router.get("/me", response_model=ApiResponse[UserOut])
 def get_me(
     identity: AuthenticatedIdentity = Depends(get_current_user),
@@ -237,6 +273,7 @@ def get_me(
             phone=user.phone,
             role=user.role,
             status=user.status,
+            is_verified=user.is_verified,
             owner_id=identity.owner_id,
             tenant_id=identity.tenant_id,
         ),

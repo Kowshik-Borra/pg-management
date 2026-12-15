@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 import uuid
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.rent import RentInvoiceOut, RentPaymentOut
 from app.schemas.tenants import StaySummaryOut
@@ -26,10 +27,15 @@ class OwnerDashboardOut(BaseModel):
     active_tenants: int
 
 
+TenantOnboardingState = Literal["NOT_LINKED", "ENQUIRY_PENDING", "STAY_ACTIVE", "STAY_COMPLETED"]
+
+
 class TenantDashboardOut(BaseModel):
-    current_stay: StaySummaryOut | None
-    next_due_invoice: RentInvoiceOut | None
-    recent_payments: list[RentPaymentOut]
+    onboarding_state: TenantOnboardingState = "NOT_LINKED"
+    has_tenant_profile: bool = False
+    current_stay: StaySummaryOut | None = None
+    next_due_invoice: RentInvoiceOut | None = None
+    recent_payments: list[RentPaymentOut] = Field(default_factory=list)
 
 
 class AdminDashboardOut(BaseModel):

@@ -4,6 +4,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.auth import AuthenticatedIdentity, get_optional_current_user
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limit_dependency
 from app.database.connection import get_db
@@ -120,8 +121,14 @@ def submit_public_booking_enquiry(
     slug: str,
     payload: PublicEnquiryCreate,
     request: Request,
+    identity: AuthenticatedIdentity | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> ApiResponse[PublicEnquiryOut]:
     client_ip = request.client.host if request.client else None
-    out = PublicEnquiryService(db).submit_enquiry(slug, payload, ip_address=client_ip)
+    out = PublicEnquiryService(db).submit_enquiry(
+        slug,
+        payload,
+        ip_address=client_ip,
+        user_id=identity.user_id if identity is not None else None,
+    )
     return ApiResponse(success=True, message="Booking enquiry submitted", data=out)

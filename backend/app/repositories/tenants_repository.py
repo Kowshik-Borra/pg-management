@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 import uuid
 
 from sqlalchemy import func, or_, select
@@ -64,16 +65,19 @@ class TenantRepository(OwnerScopedRepository[Tenant]):
     def get_stays_for_tenant(
         self,
         *,
-        tenant_id: uuid.UUID,
+        tenant_id: uuid.UUID | Sequence[uuid.UUID],
         owner_id: uuid.UUID | None = None,
         active_only: bool = False,
     ) -> list[tuple[BedAllocation, PGProperty, Room, Bed]]:
+        tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+        if not tids:
+            return []
         stmt = (
             select(BedAllocation, PGProperty, Room, Bed)
             .join(PGProperty, BedAllocation.property_id == PGProperty.id)
             .join(Bed, BedAllocation.bed_id == Bed.id)
             .join(Room, Bed.room_id == Room.id)
-            .where(BedAllocation.tenant_id == tenant_id)
+            .where(BedAllocation.tenant_id.in_(tids))
         )
         if owner_id is not None:
             stmt = stmt.where(BedAllocation.owner_id == owner_id)

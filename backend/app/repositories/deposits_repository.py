@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from decimal import Decimal
 import uuid
 
@@ -68,9 +69,12 @@ class DepositRepository(OwnerScopedRepository[Deposit]):
             ).all()
         )
 
-    def list_deposits_for_tenant(self, tenant_id: uuid.UUID) -> list[Deposit]:
+    def list_deposits_for_tenant(self, tenant_id: uuid.UUID | Sequence[uuid.UUID]) -> list[Deposit]:
+        tids = [tenant_id] if isinstance(tenant_id, uuid.UUID) else list(tenant_id)
+        if not tids:
+            return []
         return list(
             self.db.scalars(
-                select(Deposit).where(Deposit.tenant_id == tenant_id).order_by(Deposit.created_at.desc())
+                select(Deposit).where(Deposit.tenant_id.in_(tids)).order_by(Deposit.created_at.desc())
             ).all()
         )

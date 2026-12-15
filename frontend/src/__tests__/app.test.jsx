@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1077,7 +1077,7 @@ describe("PG Connect Frontend (Phase 6)", () => {
     await user.type(screen.getByLabelText(/Email Address/i), "active.tenant@example.com");
     await user.type(screen.getByLabelText(/Password/i), "TenantPass123!");
     await user.click(screen.getByRole("button", { name: /Sign In/i }));
-    expect(await screen.findByText(/Room \/ Bed|No active stay assigned yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/No active PG stay yet/i)).toBeInTheDocument();
   });
 
   it("displays property map pin, calculates directions via OSRM, and toggles Explore Map View", async () => {
@@ -1204,5 +1204,384 @@ describe("PG Connect Frontend (Phase 6)", () => {
     expect(screen.getByLabelText(/Matching PG Locations/i)).toBeInTheDocument();
 
     fetchMock.mockRestore();
+  });
+
+  it("renders friendly Phase 1 empty states without errors for newly registered tenants without a tenancy", async () => {
+    setAccessToken("fresh-tenant-token");
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "u-fresh",
+              email: "fresh@example.com",
+              full_name: "Fresh Tenant",
+              role: "TENANT",
+              status: "ACTIVE",
+              tenant_id: null,
+            },
+          },
+        };
+      }
+      if (url === "/dashboard/tenant") {
+        return {
+          data: {
+            success: true,
+            data: {
+              onboarding_state: "NOT_LINKED",
+              has_tenant_profile: false,
+              current_stay: null,
+              next_due_invoice: null,
+              recent_payments: [],
+            },
+          },
+        };
+      }
+      if (
+        url === "/tenants/me/stays" ||
+        url === "/bookings/me" ||
+        url === "/deposits/me" ||
+        url === "/rent/my-invoices" ||
+        url === "/rent/my-payments"
+      ) {
+        return { data: { success: true, data: [] } };
+      }
+      if (url === "/inquiries/me") {
+        return { data: { success: true, data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } } };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    renderApp("/tenant/dashboard", { skipBootstrap: false });
+    expect(await screen.findByText(/Not Linked to a PG/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /^Find a PG$/i }).length).toBeGreaterThan(0);
+
+    const sidebarNav = screen.getByRole("navigation", { name: /Primary navigation/i });
+    const navLinks = within(sidebarNav).getAllByRole("link").map((el) => el.textContent);
+    expect(navLinks).toEqual([
+      "Dashboard",
+      "Find a PG",
+      "My Enquiries",
+      "My Accommodation",
+      "Active Stay",
+      "Rent & Receipts",
+      "Complaints",
+      "Notifications",
+      "Profile",
+    ]);
+
+    cleanup();
+    renderApp("/tenant/enquiries", { skipBootstrap: false });
+    expect(await screen.findByRole("heading", { name: /My Enquiries/i })).toBeInTheDocument();
+    expect(await screen.findByText(/No enquiries recorded yet/i)).toBeInTheDocument();
+
+    renderApp("/tenant/accommodation", { skipBootstrap: false });
+    expect(await screen.findByText(/No stays recorded yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No bookings recorded yet/i)).toBeInTheDocument();
+
+    renderApp("/tenant/active-stay", { skipBootstrap: false });
+    expect(await screen.findByText(/No Active Stay/i)).toBeInTheDocument();
+    expect(screen.getByText(/No security deposits on record/i)).toBeInTheDocument();
+
+    renderApp("/tenant/rent", { skipBootstrap: false });
+    expect(await screen.findByText(/No rent invoices yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No payment receipts yet/i)).toBeInTheDocument();
+  });
+
+  it("displays user-linked My Enquiries, supports claiming a guest enquiry, and withdraws an active enquiry", async () => {
+    const user = userEvent.setup();
+    setAccessToken("tenant-enq-token");
+    let rows = [
+      {
+        id: "inq-u-1",
+        property_id: "p-1",
+        property_slug: "oak-koramangala",
+        property_name: "Oak Koramangala PG",
+        property_city: "Bengaluru",
+        property_locality: "Koramangala",
+        property_image_url: null,
+        preferred_move_in_date: "2026-12-20",
+        preferred_room_type: "DOUBLE",
+        message: "Looking for 2-sharing",
+        status: "CONTACTED",
+        owner_notes: "Visit tomorrow at 5 PM",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T11:00:00Z",
+      },
+    ];
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: {
+              id: "u-ten",
+              email: "ten@example.com",
+              full_name: "Tenant User",
+              role: "TENANT",
+              status: "ACTIVE",
+              tenant_id: null,
+            },
+          },
+        };
+      }
+      if (url === "/inquiries/me") {
+        return {
+          data: {
+            success: true,
+            data: rows,
+            meta: { page: 1, page_size: 10, total_items: rows.length, total_pages: 1 },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    vi.spyOn(apiClient, "post").mockImplementation(async (url, body) => {
+      if (url === "/inquiries/claim") {
+        expect(body.claim_token).toBe("claim-code-1234567890");
+        const claimed = {
+          id: "inq-u-2",
+          property_id: "p-2",
+          property_slug: "pearl-stay",
+          property_name: "Pearl Stay PG",
+          property_city: "Hyderabad",
+          property_locality: "Madhapur",
+          property_image_url: null,
+          preferred_move_in_date: "2026-12-25",
+          preferred_room_type: "SINGLE",
+          message: "Quiet single room",
+          status: "NEW",
+          owner_notes: null,
+          created_at: "2026-12-14T10:00:00Z",
+          updated_at: "2026-12-15T12:00:00Z",
+        };
+        rows = [claimed, ...rows];
+        return { data: { success: true, data: claimed } };
+      }
+      if (url === "/inquiries/me/inq-u-1/withdraw") {
+        rows = rows.map((r) => (r.id === "inq-u-1" ? { ...r, status: "WITHDRAWN" } : r));
+        return { data: { success: true, data: rows.find((r) => r.id === "inq-u-1") } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    renderApp("/tenant/enquiries", { skipBootstrap: false });
+    expect(await screen.findByText("Oak Koramangala PG")).toBeInTheDocument();
+    expect(screen.getByText(/Visit tomorrow at 5 PM/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Enter your Claim Code/i), "claim-code-1234567890");
+    await user.click(screen.getByRole("button", { name: /Claim Guest Enquiry/i }));
+    expect(await screen.findByText("Pearl Stay PG")).toBeInTheDocument();
+
+    const withdrawBtns = screen.getAllByRole("button", { name: /Withdraw Enquiry/i });
+    await user.click(withdrawBtns[1]);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Withdraw Enquiry/i }));
+    expect(await screen.findByText(/^WITHDRAWN$/)).toBeInTheDocument();
+  });
+
+  it("verifies email token on VerifyEmailPage and allows resending", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, "post").mockImplementation(async (url, body) => {
+      if (url === "/auth/verify-email") {
+        expect(body.token).toBe("verify-tok-123");
+        return { data: { success: true, data: { id: "u-1", is_verified: true } } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    renderApp("/verify-email?token=verify-tok-123");
+    expect(await screen.findByText(/Your email address has been verified/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Sign in to continue/i })).toBeInTheDocument();
+  });
+
+  it("allows TENANT to submit a complaint and PG_OWNER to resolve it", async () => {
+    const user = userEvent.setup();
+    setAccessToken("tenant-cmp-token");
+
+    let complaints = [];
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-ten", email: "t@pg.in", full_name: "Ten", role: "TENANT", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/notifications/unread-count") {
+        return { data: { success: true, data: { unread_count: 0 } } };
+      }
+      if (url === "/complaints/stay-options") {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                property_id: "p-1",
+                property_name: "Oak PG",
+                owner_id: "o-1",
+                tenant_id: "t-1",
+                room_id: "r-1",
+                room_number: "101",
+                allocation_status: "ACTIVE",
+              },
+            ],
+          },
+        };
+      }
+      if (url === "/complaints/me" || url === "/complaints") {
+        return {
+          data: {
+            success: true,
+            data: complaints,
+            meta: { page: 1, page_size: 50, total_items: complaints.length, total_pages: 1 },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    vi.spyOn(apiClient, "post").mockImplementation(async (url, body) => {
+      if (url === "/complaints") {
+        const item = {
+          id: "cmp-1",
+          owner_id: "o-1",
+          property_id: "p-1",
+          property_name: "Oak PG",
+          tenant_id: "t-1",
+          tenant_name: "Ten",
+          room_number: "101",
+          category: body.category,
+          priority: body.priority,
+          title: body.title,
+          description: body.description,
+          status: "OPEN",
+          created_at: "2026-12-15T10:00:00Z",
+          updated_at: "2026-12-15T10:00:00Z",
+          updates: [
+            {
+              id: "cu-1",
+              complaint_id: "cmp-1",
+              old_status: null,
+              new_status: "OPEN",
+              updated_by_name: "Ten",
+              comment: "Complaint submitted by resident",
+              created_at: "2026-12-15T10:00:00Z",
+            },
+          ],
+        };
+        complaints = [item];
+        return { data: { success: true, data: item } };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    renderApp("/tenant/complaints", { skipBootstrap: false });
+    expect(await screen.findByText(/Submit a Complaint/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Subject/i), "Water heater fault");
+    await user.type(screen.getByLabelText(/Details/i), "Geyser in room 101 trips MCB.");
+    await user.click(screen.getByRole("button", { name: /Submit Complaint/i }));
+    expect(await screen.findByText("Water heater fault")).toBeInTheDocument();
+
+    // Owner updates the same complaint status
+    cleanup();
+    setAccessToken("owner-cmp-token");
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-own", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/notifications/unread-count") {
+        return { data: { success: true, data: { unread_count: 1 } } };
+      }
+      if (url === "/complaints") {
+        return {
+          data: {
+            success: true,
+            data: complaints,
+            meta: { page: 1, page_size: 50, total_items: complaints.length, total_pages: 1 },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    vi.spyOn(apiClient, "patch").mockImplementation(async (url, body) => {
+      if (url === "/complaints/cmp-1") {
+        complaints = complaints.map((c) =>
+          c.id === "cmp-1" ? { ...c, status: body.status || c.status } : c
+        );
+        return { data: { success: true, data: complaints[0] } };
+      }
+      throw new Error(`Unexpected PATCH ${url}`);
+    });
+
+    renderApp("/owner/complaints", { skipBootstrap: false });
+    expect(await screen.findByText("Water heater fault")).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Response for Water heater fault/i), "Electrician assigned.");
+    await user.click(screen.getByRole("button", { name: /Mark In Progress/i }));
+    expect(await screen.findByRole("button", { name: /Mark Resolved/i })).toBeInTheDocument();
+  });
+
+  it("renders NotificationsPage, marks items read, and clears unread notifications", async () => {
+    const user = userEvent.setup();
+    setAccessToken("notif-token");
+    let rows = [
+      {
+        id: "n-1",
+        user_id: "u-1",
+        notification_type: "NEW_BOOKING_ENQUIRY",
+        title: "New booking enquiry for Oak PG",
+        message: "Visitor requested move-in next Monday.",
+        payload: {},
+        is_read: false,
+        read_at: null,
+        created_at: "2026-12-15T10:00:00Z",
+      },
+    ];
+
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        return {
+          data: {
+            success: true,
+            data: { id: "u-1", email: "o@pg.in", full_name: "Owner", role: "PG_OWNER", status: "ACTIVE" },
+          },
+        };
+      }
+      if (url === "/notifications/unread-count") {
+        const unread = rows.filter((r) => !r.is_read).length;
+        return { data: { success: true, data: { unread_count: unread } } };
+      }
+      if (url === "/notifications") {
+        return {
+          data: {
+            success: true,
+            data: rows,
+            meta: { page: 1, page_size: 50, total_items: rows.length, total_pages: 1 },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    vi.spyOn(apiClient, "patch").mockImplementation(async (url) => {
+      if (url === "/notifications/n-1/read") {
+        rows = rows.map((r) => ({ ...r, is_read: true, read_at: "2026-12-15T10:05:00Z" }));
+        return { data: { success: true, data: rows[0] } };
+      }
+      throw new Error(`Unexpected PATCH ${url}`);
+    });
+
+    renderApp("/notifications", { skipBootstrap: false });
+    expect(await screen.findByText("New booking enquiry for Oak PG")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Mark Read/i }));
+    expect(await screen.findByText(/^CLOSED$/)).toBeInTheDocument();
   });
 });

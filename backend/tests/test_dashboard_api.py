@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -102,6 +102,8 @@ def test_dashboards_role_isolation_metrics_and_refresh_cookie(
     d_ten = client.get("/api/v1/dashboard/tenant", headers={"Authorization": f"Bearer {tenant_a_tok}"})
     assert d_ten.status_code == 200
     td = d_ten.json()["data"]
+    assert td["onboarding_state"] == "STAY_ACTIVE"
+    assert td["has_tenant_profile"] is True
     assert td["current_stay"]["allocation_id"] == str(alloc_a.id)
     assert td["next_due_invoice"]["id"] == str(inv_a.id)
     assert len(td["recent_payments"]) == 1
@@ -135,3 +137,109 @@ def test_dashboards_role_isolation_metrics_and_refresh_cookie(
 
     logout_cookie = client.post("/api/v1/auth/logout")
     assert logout_cookie.status_code == 200
+
+
+def test_unlinked_tenant_onboarding_states_and_strict_receipt_protection(
+    client: TestClient,
+    db_super_session: Session,
+) -> None:
+    from app.models import Booking
+
+    # 1. Self-registered tenant with NO linked Tenant row gets HTTP 200 empty responses.
+    reg = client.post(
+        "/api/v1/auth/register-tenant",
+        json={
+            "email": "fresh.tenant@example.com",
+            "password": "TenantPassword123!",
+            "full_name": "Fresh Tenant",
+        },
+    )
+    assert reg.status_code == 201
+    fresh_tok = reg.json()["data"]["access_token"]
+    fresh_headers = {"Authorization": f"Bearer {fresh_tok}"}
+
+    dash = client.get("/api/v1/dashboard/tenant", headers=fresh_headers)
+    assert dash.status_code == 200
+    d_data = dash.json()["data"]
+    assert d_data["onboarding_state"] == "NOT_LINKED"
+    assert d_data["has_tenant_profile"] is False
+    assert d_data["current_stay"] is None
+    assert d_data["next_due_invoice"] is None
+    assert d_data["recent_payments"] == []
+
+    for endpoint in (
+        "/api/v1/tenants/me/stays",
+        "/api/v1/bookings/me",
+        "/api/v1/rent/my-invoices",
+        "/api/v1/rent/my-payments",
+        "/api/v1/deposits/me",
+    ):
+        res = client.get(endpoint, headers=fresh_headers)
+        assert res.status_code == 200
+        assert res.json()["data"] == []
+
+    # Owner routes remain blocked (403) and receipt downloads stay strictly blocked (403 TENANT_SCOPE_REQUIRED).
+    assert client.get("/api/v1/dashboard/owner", headers=fresh_headers).status_code == 403
+    ids = seed_owner_hierarchy(db_super_session, email_prefix="onb_a", slug="onb-a")
+    pay = RentPayment(
+        owner_id=ids["owner_id"],
+        property_id=ids["property_id"],
+        tenant_id=ids["tenant_id"],
+        payment_reference="PAY-PROTECT-1",
+        receipt_number="RCPT-PROTECT-1",
+        amount=Decimal("5000.00"),
+        payment_method="UPI",
+        status="COMPLETED",
+        paid_at=datetime.now(timezone.utc),
+    )
+    db_super_session.add(pay)
+    db_super_session.commit()
+
+    rcpt_unlinked = client.get(f"/api/v1/rent/payments/{pay.id}/receipt", headers=fresh_headers)
+    assert rcpt_unlinked.status_code == 403
+    assert rcpt_unlinked.json()["error_code"] == "TENANT_SCOPE_REQUIRED"
+
+    # 2. Linked tenant with PENDING booking sees ENQUIRY_PENDING; checked-out allocation sees STAY_COMPLETED.
+    ten_tok, _ = create_access_token(
+        user_id=ids["tenant_user_id"], role="TENANT", tenant_id=ids["tenant_id"]
+    )
+    ten_headers = {"Authorization": f"Bearer {ten_tok}"}
+
+    assert client.get("/api/v1/dashboard/tenant", headers=ten_headers).json()["data"]["onboarding_state"] == "NOT_LINKED"
+
+    booking = Booking(
+        owner_id=ids["owner_id"],
+        property_id=ids["property_id"],
+        tenant_id=ids["tenant_id"],
+        preferred_bed_id=ids["bed_id"],
+        requested_start_date=date.today(),
+        agreed_monthly_rent=Decimal("10000.00"),
+        agreed_deposit=Decimal("20000.00"),
+        status="PENDING",
+    )
+    db_super_session.add(booking)
+    db_super_session.commit()
+
+    assert client.get("/api/v1/dashboard/tenant", headers=ten_headers).json()["data"]["onboarding_state"] == "ENQUIRY_PENDING"
+
+    booking.status = "CONFIRMED"
+    db_super_session.flush()
+    closed_alloc = BedAllocation(
+        owner_id=ids["owner_id"],
+        property_id=ids["property_id"],
+        tenant_id=ids["tenant_id"],
+        bed_id=ids["bed_id"],
+        booking_id=booking.id,
+        start_date=date.today() - timedelta(days=30),
+        end_date=date.today(),
+        monthly_rent=Decimal("10000.00"),
+        status="CLOSED",
+        checked_in_at=datetime.now(timezone.utc) - timedelta(days=30),
+        checked_in_by=ids["owner_user_id"],
+        checked_out_at=datetime.now(timezone.utc),
+        checked_out_by=ids["owner_user_id"],
+    )
+    db_super_session.add(closed_alloc)
+    db_super_session.commit()
+
+    assert client.get("/api/v1/dashboard/tenant", headers=ten_headers).json()["data"]["onboarding_state"] == "STAY_COMPLETED"

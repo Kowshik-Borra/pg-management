@@ -40,10 +40,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         foreign_keys="OwnerProfile.user_id",
         uselist=False,
     )
-    tenant_profile: Mapped["Tenant | None"] = relationship(
+    tenant_profiles: Mapped[list["Tenant"]] = relationship(
         back_populates="user",
         foreign_keys="Tenant.user_id",
-        uselist=False,
     )
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(back_populates="user")
     password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(back_populates="user")
@@ -124,9 +123,12 @@ class PasswordResetToken(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "password_reset_tokens"
     __table_args__ = (
         CheckConstraint("expires_at > created_at", name="password_reset_tokens_expiry"),
-        CheckConstraint("purpose IN ('PASSWORD_RESET', 'TENANT_ACTIVATION')", name="password_reset_tokens_purpose"),
         CheckConstraint(
-            "(purpose = 'PASSWORD_RESET' AND user_id IS NOT NULL) OR "
+            "purpose IN ('PASSWORD_RESET', 'TENANT_ACTIVATION', 'EMAIL_VERIFICATION')",
+            name="password_reset_tokens_purpose",
+        ),
+        CheckConstraint(
+            "(purpose IN ('PASSWORD_RESET', 'EMAIL_VERIFICATION') AND user_id IS NOT NULL) OR "
             "(purpose = 'TENANT_ACTIVATION' AND (user_id IS NOT NULL OR tenant_id IS NOT NULL))",
             name="password_reset_tokens_target",
         ),
